@@ -1,3 +1,5 @@
+
+
 # Quarkus Skill for AI Coding Assistants
 
 Quarkus platform reference docs and installable skill for AI coding assistants, including OpenCode, Codex, Cursor, Claude Code, Gemini CLI, and GitHub Copilot.
@@ -33,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/b6k-dev/quarkus-skill/main/install.
 
 ## Usage
 
-Once installed, the skill appears in OpenCode's `<available_skills>` list. The agent can load it automatically when working on Quarkus tasks.
+Once installed, the skill appears in your AI coding assistant's available skills list. The agent can load it automatically when working on Quarkus tasks.
 
 Use the `/quarkus` command to load the skill and get contextual guidance:
 
