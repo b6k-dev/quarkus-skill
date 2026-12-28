@@ -28,13 +28,21 @@ Quarkus Security provides the common framework behind authentication and authori
 
 ## In This Reference
 
-[api.md](./api.md) - Core security APIs, annotations, and minimal examples
-[configuration.md](./configuration.md) - High-value auth, RBAC, and mechanism configuration
-[patterns.md](./patterns.md) - Repeatable authentication and authorization workflows
-[gotchas.md](./gotchas.md) - Common security pitfalls and fixes
+- [api.md](./api.md) - Core security APIs, annotations, and minimal examples
+- [configuration.md](./configuration.md) - High-value auth, RBAC, and mechanism configuration
+- [patterns.md](./patterns.md) - Repeatable authentication and authorization workflows
+- [gotchas.md](./gotchas.md) - Common security pitfalls and fixes
 
 ## See Also
 
 - [../web-rest/README.md](../web-rest/README.md) - REST endpoint mapping, filters, and request handling details
 - [../dependency-injection/README.md](../dependency-injection/README.md) - CDI patterns used by custom providers, augmentors, and policies
 - [../configuration/README.md](../configuration/README.md) - General Quarkus config source, profile, and override behavior
+- [../security-oidc/README.md](../security-oidc/README.md) - OIDC bearer token and authorization code flow setup
+- [../security-jwt/README.md](../security-jwt/README.md) - SmallRye JWT verification and token handling
+- [../security-identity-providers/README.md](../security-identity-providers/README.md) - JPA, JDBC, and LDAP identity providers
+- [../security-webauthn/README.md](../security-webauthn/README.md) - WebAuthn passkey authentication
+- [../templates/README.md](../templates/README.md) - Qute templates that render the CSRF token into forms
+- [../security-testing/README.md](../security-testing/README.md) - Security testing support and test identities
+- [../service-communication-grpc/README.md](../service-communication-grpc/README.md) - Roles on gRPC methods, which need the unified server
+- [../web-websockets/README.md](../web-websockets/README.md) - Authentication and roles on WebSocket endpoints

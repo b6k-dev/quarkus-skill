@@ -20,19 +20,26 @@ Configuration:
 ```properties
 mp.jwt.verify.publickey.location=publicKey.pem
 mp.jwt.verify.issuer=https://example.com/issuer
+mp.jwt.verify.audiences=orders-api
 ```
 
 Endpoint:
 
 ```java
+import jakarta.annotation.security.RolesAllowed;
+import jakarta.inject.Inject;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import org.eclipse.microprofile.jwt.JsonWebToken;
+
 @Path("/orders")
-class OrderResource {
+public class OrderResource {
     @Inject
     JsonWebToken jwt;
 
     @GET
     @RolesAllowed("User")
-    String list() {
+    public String list() {
         return jwt.getName();
     }
 }
@@ -47,15 +54,22 @@ When to use:
 Example:
 
 ```java
+import jakarta.enterprise.context.RequestScoped;
+import jakarta.inject.Inject;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import org.eclipse.microprofile.jwt.Claim;
+import org.eclipse.microprofile.jwt.Claims;
+
 @Path("/profile")
 @RequestScoped
-class ProfileResource {
+public class ProfileResource {
     @Inject
     @Claim(standard = Claims.birthdate)
     String birthdate;
 
     @GET
-    String get() {
+    public String get() {
         return birthdate;
     }
 }
@@ -72,8 +86,12 @@ When to use:
 Example:
 
 ```java
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import io.smallrye.jwt.auth.principal.JWTParser;
+
 @ApplicationScoped
-class CookieTokenService {
+public class CookieTokenService {
     @Inject
     JWTParser parser;
 
@@ -94,7 +112,7 @@ When to use:
 Configuration:
 
 ```properties
-smallrye.jwt.sign.key.location=privateKey.pem
+smallrye.jwt.sign.key.location=/run/secrets/jwt-private-key.pem
 smallrye.jwt.new-token.issuer=https://example.com/issuer
 smallrye.jwt.new-token.lifespan=900
 ```
@@ -102,11 +120,33 @@ smallrye.jwt.new-token.lifespan=900
 Example:
 
 ```java
+import java.util.Set;
+
+import io.smallrye.jwt.build.Jwt;
+
 String token = Jwt.upn("jdoe@quarkus.io")
         .groups(Set.of("User"))
         .claim("tenant", "acme")
         .sign();
 ```
+
+The issuer comes from `smallrye.jwt.new-token.issuer` when the builder does not set `iss`. See [api.md](./api.md) for the builder calls.
+
+## Pattern: Rotate symmetric keys with a JWK set
+
+When to use:
+
+- Several symmetric keys must verify tokens during a key rollover.
+- Each key has a `kid` in a JWK set.
+
+Configuration:
+
+```properties
+smallrye.jwt.verify.key.location=/run/secrets/verify-keys.json
+smallrye.jwt.verify.algorithm=HS256
+```
+
+Each token selects its verification key by the `kid` header. Sign with a key by setting `smallrye.jwt.sign.key.location` to the JWK file, `smallrye.jwt.sign.key.id` to its `kid`, and `smallrye.jwt.new-token.signature-algorithm=HS256` for symmetric keys. Or call `.jws().algorithm(SignatureAlgorithm.HS256).keyId("k2")` on the builder. See [configuration.md](./configuration.md) for the JWK set format.
 
 ## Pattern: Sign first, then encrypt sensitive claims
 
@@ -117,20 +157,22 @@ When to use:
 Configuration:
 
 ```properties
-smallrye.jwt.sign.key.location=privateKey.pem
+smallrye.jwt.sign.key.location=/run/secrets/jwt-private-key.pem
 smallrye.jwt.encrypt.key.location=service-public-key.pem
 ```
 
 Example:
 
 ```java
+import io.smallrye.jwt.build.Jwt;
+
 String token = Jwt.claim("ssn", "123-45-6789")
         .issuer("https://example.com/issuer")
         .innerSign()
         .encrypt();
 ```
 
-Prefer nested signed+encrypted tokens over direct public-key encryption when the receiver must know who produced the token.
+Do not send tokens that are only encrypted with a public key. The receiver cannot know who created them (see [configuration.md](./configuration.md#accept-nested-tokens)).
 
 ## Pattern: Stay on JWT, move to OIDC only when needed
 

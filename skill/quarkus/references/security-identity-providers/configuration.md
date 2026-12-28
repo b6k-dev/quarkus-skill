@@ -6,7 +6,7 @@ Use this file for the provider-specific properties that usually matter first.
 
 | Provider | Property | Default | Use when |
 |----------|----------|---------|----------|
-| JPA | `quarkus.security-jpa.persistence-unit-name` | default persistence unit | The user entity lives in a non-default persistence unit |
+| JPA | `quarkus.security-jpa.persistence-unit-name` | `<default>` | The user entity lives in a non-default persistence unit |
 | JDBC | `quarkus.security.jdbc.enabled` | `false` | The JDBC realm should be active |
 | JDBC | `quarkus.security.jdbc.principal-query.sql` | none | You need the main authentication query |
 | JDBC | `quarkus.security.jdbc.principal-query.datasource` | default datasource | User data comes from a named datasource |
@@ -18,6 +18,13 @@ Use this file for the provider-specific properties that usually matter first.
 | LDAP | `quarkus.security.ldap.identity-mapping.search-base-dn` | none | User search must start from the correct subtree |
 | LDAP | `quarkus.security.ldap.identity-mapping.attribute-mappings.*` | none | LDAP group or attribute lookup should map into Quarkus roles |
 | LDAP | `quarkus.security.ldap.cache.enabled` | `false` | You want fewer LDAP roundtrips and can tolerate cache staleness |
+| Properties file | `quarkus.security.users.embedded.enabled` | `false` | Users are defined in `application.properties` (build time) |
+| Properties file | `quarkus.security.users.embedded.plain-text` | `false` | Embedded passwords are plain text instead of digest hashes |
+| Properties file | `quarkus.security.users.embedded.users."users"` | `none` | Maps each username to its password |
+| Properties file | `quarkus.security.users.embedded.roles."roles"` | `none` | Maps each username to its comma-separated roles |
+| Properties file | `quarkus.security.users.file.enabled` | `false` | Users come from classpath properties files (build time) |
+| Properties file | `quarkus.security.users.file.users` | `users.properties` | Classpath file with username-to-password lines (build time) |
+| Properties file | `quarkus.security.users.file.roles` | `roles.properties` | Classpath file with username-to-roles lines (build time) |
 
 ## JPA
 
@@ -31,31 +38,27 @@ Use this only when the `@UserDefinition` entity is not in the default persistenc
 
 ### Minimal bcrypt-backed query
 
-```properties
-quarkus.security.jdbc.enabled=true
-quarkus.security.jdbc.principal-query.sql=SELECT password, role FROM app_user WHERE username=?
-quarkus.security.jdbc.principal-query.bcrypt-password-mapper.enabled=true
-quarkus.security.jdbc.principal-query.bcrypt-password-mapper.password-index=1
-quarkus.security.jdbc.principal-query.attribute-mappings.0.index=2
-quarkus.security.jdbc.principal-query.attribute-mappings.0.to=groups
-```
-
-Notes:
+The complete example is in [api.md](./api.md#jdbc-identity-store).
 
 - Query indexes are 1-based.
 - `to=groups` is the usual target for role-based authorization.
 - Keep the SQL narrow: password first, only the extra columns you really need.
 
-### Named datasource or separate roles query
+### Separate roles query
 
 ```properties
-quarkus.security.jdbc.principal-query.datasource=users
+quarkus.security.jdbc.principal-query.sql=SELECT password FROM app_user WHERE username=?
+quarkus.security.jdbc.principal-query.bcrypt-password-mapper.enabled=true
+quarkus.security.jdbc.principal-query.bcrypt-password-mapper.password-index=1
 quarkus.security.jdbc.principal-query.roles.sql=SELECT role_name FROM user_role WHERE username=?
 quarkus.security.jdbc.principal-query.roles.attribute-mappings.0.index=1
 quarkus.security.jdbc.principal-query.roles.attribute-mappings.0.to=groups
+# Optional: run a query on a named datasource instead of the default one
+# quarkus.security.jdbc.principal-query.datasource=users
+# quarkus.security.jdbc.principal-query.roles.datasource=permissions
 ```
 
-Use this when credentials and roles live in different tables or different datasources.
+Use this when credentials and roles live in different tables. The main `sql` query still provides the password. The `roles` entry is a named query, and its `attribute-mappings` map its columns to groups.
 
 ### Non-MCF bcrypt layout
 
@@ -63,27 +66,22 @@ Use this when credentials and roles live in different tables or different dataso
 quarkus.security.jdbc.principal-query.bcrypt-password-mapper.password-index=1
 quarkus.security.jdbc.principal-query.bcrypt-password-mapper.salt-index=2
 quarkus.security.jdbc.principal-query.bcrypt-password-mapper.iteration-count-index=3
+# Hash and salt columns are base64 by default; set each encoding to match its column
+quarkus.security.jdbc.principal-query.bcrypt-password-mapper.hash-encoding=hex
+quarkus.security.jdbc.principal-query.bcrypt-password-mapper.salt-encoding=hex
 ```
 
 Leave `salt-index` and `iteration-count-index` at `-1` when the password column already uses Modular Crypt Format.
+
+## Properties-file realms
+
+Examples for embedded users, hashed passwords, and classpath files are in [api.md](./api.md#properties-file-identity-store). The hash includes the realm name, so a change of `quarkus.security.users.embedded.realm-name` (default `Quarkus`) makes stored hashes invalid.
 
 ## LDAP
 
 ### Core connection and identity mapping
 
-```properties
-quarkus.security.ldap.enabled=true
-quarkus.security.ldap.dir-context.url=ldaps://ldap.example.com:636
-quarkus.security.ldap.dir-context.principal=uid=admin,ou=system
-quarkus.security.ldap.dir-context.password=secret
-quarkus.security.ldap.identity-mapping.rdn-identifier=uid
-quarkus.security.ldap.identity-mapping.search-base-dn=ou=Users,dc=example,dc=com
-quarkus.security.ldap.identity-mapping.attribute-mappings."cn".from=cn
-quarkus.security.ldap.identity-mapping.attribute-mappings."cn".filter=(member=uid={0},ou=Users,dc=example,dc=com)
-quarkus.security.ldap.identity-mapping.attribute-mappings."cn".filter-base-dn=ou=Roles,dc=example,dc=com
-```
-
-The highest-value LDAP settings are the server URL, bind identity, user search base, and the group lookup filter.
+The complete example is in [api.md](./api.md#ldap-identity-store). The settings that matter most are the server URL, the bind identity, the user search base, and the group lookup filter.
 
 ### Performance and reliability settings
 
@@ -91,22 +89,19 @@ The highest-value LDAP settings are the server URL, bind identity, user search b
 quarkus.security.ldap.cache.enabled=true
 quarkus.security.ldap.cache.max-age=5m
 quarkus.security.ldap.cache.size=1000
-quarkus.security.ldap.dir-context.connect-timeout=5s
+quarkus.security.ldap.dir-context.connect-timeout=3s
 quarkus.security.ldap.dir-context.read-timeout=10s
-quarkus.security.ldap.dir-context.referral-mode=ignore
 ```
 
-Enable caching only when a short delay in reflecting directory changes is acceptable.
+Enable caching only when a short delay in reflecting directory changes is acceptable. The cache defaults are `60S` max age and 100 entries.
 
-### Direct verification and recursive search
+### Recursive search
 
 ```properties
-quarkus.security.ldap.direct-verification=true
 quarkus.security.ldap.identity-mapping.search-recursive=true
 ```
 
-- `direct-verification=true` is the normal choice when the LDAP directory should verify the supplied password.
-- `search-recursive=true` helps when users are nested below the base DN rather than stored directly under it.
+Set this when users are nested below the base DN rather than stored directly under it.
 
 ## Safe reading order
 

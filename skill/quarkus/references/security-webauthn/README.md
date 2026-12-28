@@ -4,7 +4,7 @@ Use this module when the task is about Quarkus WebAuthn or passkeys: browser reg
 
 ## Overview
 
-Quarkus WebAuthn adds passwordless authentication based on public-key credentials tied to a relying party origin.
+Quarkus WebAuthn adds passwordless authentication based on public-key credentials tied to a relying party origin. WebAuthn support is experimental.
 
 - Use it for passkey registration and login backed by platform authenticators or roaming security keys.
 - Expect a two-step ceremony for both registration and login: challenge first, signed response second.
@@ -14,10 +14,11 @@ Quarkus WebAuthn adds passwordless authentication based on public-key credential
 ## What This Covers
 
 - Adding `quarkus-security-webauthn` and exposing a `WebAuthnUserProvider`.
-- Built-in `/q/webauthn/*` challenge, register, login, and logout endpoints.
+- Built-in `/q/webauthn/*` challenge, register, login, and logout endpoints, plus `GET /.well-known/webauthn` for related origins.
 - The bundled `/q/webauthn/webauthn.js` helper for browser ceremonies.
 - Minimal persisted credential fields and username-to-credential mapping expectations.
 - Common custom-endpoint entry points through `WebAuthnSecurity`.
+- Hardware-free ceremony tests with `quarkus-test-security-webauthn`.
 
 ## Quick Routing
 
@@ -28,12 +29,12 @@ Quarkus WebAuthn adds passwordless authentication based on public-key credential
 
 ## In This Reference
 
-[api.md](./api.md) - Runtime WebAuthn entry points and request flow
-[configuration.md](./configuration.md) - High-value WebAuthn and session settings
-[patterns.md](./patterns.md) - Repeatable registration, login, and storage setups
-[gotchas.md](./gotchas.md) - Common operational and security pitfalls
+- [api.md](./api.md) - Runtime WebAuthn entry points and request flow
+- [configuration.md](./configuration.md) - High-value WebAuthn and session settings
+- [patterns.md](./patterns.md) - Repeatable registration, login, storage, and test setups
+- [gotchas.md](./gotchas.md) - Common operational and security pitfalls
 
 ## See Also
 
 - [../security-core/README.md](../security-core/README.md) - Core Quarkus authentication and authorization building blocks
-- [../templates/README.md](../templates/README.md) - Server-rendered pages often paired with passkey registration and login flows
+- [../web-http/README.md](../web-http/README.md) - HTTPS, proxy headers, and static login pages

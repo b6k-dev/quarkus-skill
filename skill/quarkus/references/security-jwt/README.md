@@ -26,12 +26,13 @@ Quarkus SmallRye JWT covers stateless bearer-token verification and JWT creation
 
 ## In This Reference
 
-[api.md](./api.md) - Runtime verification, claim access, and token build APIs
-[configuration.md](./configuration.md) - High-value JWT verification and build properties
-[patterns.md](./patterns.md) - Repeatable verification and token generation flows
-[gotchas.md](./gotchas.md) - Common JWT validation and crypto pitfalls
+- [api.md](./api.md) - Runtime verification, claim access, and token build APIs
+- [configuration.md](./configuration.md) - High-value JWT verification and build properties
+- [patterns.md](./patterns.md) - Repeatable verification and token generation flows
+- [gotchas.md](./gotchas.md) - Common JWT validation and crypto pitfalls
 
 ## See Also
 
 - [../security-core/README.md](../security-core/README.md) - shared Quarkus authentication and authorization concepts
 - [../security-oidc/README.md](../security-oidc/README.md) - full OpenID Connect provider integration
+- [../security-testing/README.md](../security-testing/README.md) - tests with a fixed identity and injected claims instead of a real token

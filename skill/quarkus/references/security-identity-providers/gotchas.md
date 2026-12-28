@@ -7,17 +7,19 @@ Common identity-store pitfalls, symptoms, and fixes.
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
 | Application fails to initialize the JPA identity provider | More than one entity is annotated with `@UserDefinition` | Keep `@UserDefinition` on exactly one entity |
-| Authentication works inconsistently across databases | User table is named `user` | Use a safer table name such as `app_user` |
-| Password verification always fails | Stored values are plain text but `@Password` uses the default hashed behavior | Store bcrypt hashes or explicitly use a clear/custom password type for controlled cases |
-| Roles are missing | Role entity collection is mapped without a `@RolesValue` field | Mark the string role field in the role entity with `@RolesValue` |
+| SQL error on the user table | The table is named `user`, which is a restricted keyword in most databases | Use a safer table name such as `app_user` |
+| HTTP 500 with `ELY08003: Unknown crypt string algorithm` during login | The stored password is plain text but `@Password` uses the default bcrypt (Modular Crypt Format) handling | Store bcrypt hashes, or use `@Password(PasswordType.CLEAR)` for test data |
+| HTTP 500 with a `NullPointerException` in `JpaIdentityProviderUtil.addRoles` during login | The `String` field with `@Roles` is `null` | Store an empty string for users without roles, and make the column `NOT NULL` |
+| Login accepts a long password with a wrong ending | Bcrypt ignores everything after the first 72 bytes | Refuse passwords with more than 72 bytes in UTF-8 when a user chooses one |
+| Build fails with `Missing @RoleValue annotation on (non-String) role element type` | The `@Roles` field is a collection of entities, and the role entity has no `@RolesValue` field | Mark the `String` field with the role name in the role entity with `@RolesValue` |
 
 ## JDBC identity store
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| Login always fails even though the SQL seems correct | Password or attribute indexes are off by one | Remember JDBC realm indexes are 1-based |
+| Startup fails with `COM00001: Parameter 'hashColumn' must not be less than 1`, or login gives HTTP 500 with `ELY01052` | `password-index` is `0`, or it points to another column | Count the columns of the query from 1 |
 | Roles never satisfy `@RolesAllowed` | SQL columns were not mapped to `groups` | Add `attribute-mappings.*.to=groups` for role columns |
-| Bcrypt verification fails against an existing schema | Salt and iteration count are stored outside the password column but mapper still assumes MCF | Set `salt-index` and `iteration-count-index`, or move to MCF storage |
+| Bcrypt verification fails against an existing schema | Salt and iteration count are stored outside the password column but mapper still assumes MCF | Set `salt-index` and `iteration-count-index`, and `hash-encoding` and `salt-encoding` to the column encoding (a mismatch gives HTTP 500), or move to MCF storage |
 | Startup succeeds but no users can authenticate | `quarkus.security.jdbc.enabled` was not set | Enable the JDBC realm explicitly |
 
 ## LDAP identity store
@@ -29,10 +31,17 @@ Common identity-store pitfalls, symptoms, and fixes.
 | Role changes take time to appear | LDAP cache is enabled | Reduce `cache.max-age` or disable the cache |
 | Auth is slow under load | Every request hits LDAP directly | Enable cache and tune connect/read timeouts after correctness is confirmed |
 
+## Properties-file realms
+
+| Symptom | Likely cause | Fix |
+|---------|--------------|-----|
+| 401 for a user whose password is correct, with a hashed embedded password | The stored hash was computed from the password alone, or with a different algorithm than `quarkus.security.users.embedded.algorithm` | Hash `username:realm:password` with the same algorithm and the realm name from `quarkus.security.users.embedded.realm-name` |
+
 ## Cross-provider choices
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
 | The setup feels overly complex for a simple user table | LDAP or custom SQL was chosen too early | Use JPA when auth data is app-owned, or JDBC when only a simple existing schema matters |
-| Identity setup leaks infrastructure-specific role names into code | Resource annotations mirror DB or LDAP names directly | Normalize with `quarkus.http.auth.roles-mapping.*` |
 | Local testing depends on external infrastructure | Production identity source is reused in dev without a lighter profile | Add `%dev` or `%test` fixtures for JPA/JDBC, or a dedicated LDAP test server |
+| Basic auth sends the password with every request | Plain HTTP exposes the password | Serve the application over TLS and set `quarkus.http.insecure-requests=disabled` in production |
+| Password guesses are not limited | Quarkus identity stores do not lock accounts or count failed logins | Add rate limiting at a proxy or in the application |

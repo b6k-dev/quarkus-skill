@@ -31,7 +31,7 @@ class SecuredResource {
 
     @GET
     @RolesAllowed({ "User", "Admin" })
-    String me() {
+    public String me() {
         return jwt.getName();
     }
 }
@@ -73,10 +73,12 @@ String caller(@Context SecurityContext ctx) {
 ## Parse or verify a token manually
 
 ```java
+import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.jwt.JsonWebToken;
 import io.smallrye.jwt.auth.principal.JWTParser;
 
+@ApplicationScoped
 class TokenService {
     @Inject
     JWTParser parser;
@@ -92,10 +94,19 @@ Use `JWTParser` when the token is not coming from the standard HTTP bearer heade
 ## Verify with a custom secret
 
 ```java
-JsonWebToken jwt = parser.verify(token, "AyM1SysPpbyDfgZld3umj1qzKObwVMko");
+JsonWebToken jwt = parser.verify(token, secret);
 ```
 
-This keeps normal JWT validation active while overriding the verification key for that parse operation.
+This keeps normal JWT validation active while overriding the verification key for that parse operation. The token must be signed with HS256 and the same secret. For HS384 or HS512, set `smallrye.jwt.verify.algorithm`, otherwise the token is rejected.
+
+## Sign with a secret
+
+```java
+String token = Jwt.upn("alice").signWithSecret(secret);
+String encrypted = Jwt.upn("alice").encryptWithSecret(secret);
+```
+
+`signWithSecret` and `encryptWithSecret` take the key from the argument instead of `smallrye.jwt.sign.key.location`.
 
 ## Build a signed token
 
@@ -123,9 +134,10 @@ String nested = Jwt.claims("/tokenClaims.json").innerSign().encrypt();
 ## Customize signing or encryption algorithms
 
 ```java
-import io.smallrye.jwt.ContentEncryptionAlgorithm;
-import io.smallrye.jwt.KeyEncryptionAlgorithm;
-import io.smallrye.jwt.SignatureAlgorithm;
+import io.smallrye.jwt.algorithm.ContentEncryptionAlgorithm;
+import io.smallrye.jwt.algorithm.KeyEncryptionAlgorithm;
+import io.smallrye.jwt.algorithm.SignatureAlgorithm;
+import io.smallrye.jwt.build.Jwt;
 
 String signed = Jwt.upn("alice")
         .jws()
@@ -144,5 +156,7 @@ String encrypted = Jwt.subject("bob")
 ```java
 String signed = Jwt.sign("/claims.json");
 String encrypted = Jwt.encrypt("/claims.json");
-String nested = Jwt.signAndEncrypt("/claims.json");
+String nested = Jwt.innerSignAndEncrypt("/claims.json");
 ```
+
+These use the keys from `smallrye.jwt.sign.key.location` and `smallrye.jwt.encrypt.key.location`. `Jwt.sign`, `Jwt.encrypt`, and `Jwt.innerSignAndEncrypt` also accept a `Map` or `JsonObject` instead of a path.

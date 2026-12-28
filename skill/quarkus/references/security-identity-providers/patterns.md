@@ -14,6 +14,8 @@ Example:
 
 ```java
 import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.Id;
 import jakarta.persistence.ManyToMany;
 import jakarta.persistence.Table;
 
@@ -27,6 +29,10 @@ import io.quarkus.security.jpa.Username;
 @Table(name = "app_user")
 @UserDefinition
 public class User {
+    @Id
+    @GeneratedValue
+    public Long id;
+
     @Username
     public String username;
 
@@ -40,6 +46,10 @@ public class User {
 
 @Entity
 public class Role {
+    @Id
+    @GeneratedValue
+    public Long id;
+
     @RolesValue
     public String name;
 }
@@ -55,16 +65,12 @@ When to use:
 - Authentication needs only one or two SQL queries.
 - You want the smallest integration surface.
 
-Configuration:
+Steps:
 
-```properties
-quarkus.security.jdbc.enabled=true
-quarkus.security.jdbc.principal-query.sql=SELECT password, role FROM legacy_users WHERE login=?
-quarkus.security.jdbc.principal-query.bcrypt-password-mapper.enabled=true
-quarkus.security.jdbc.principal-query.bcrypt-password-mapper.password-index=1
-quarkus.security.jdbc.principal-query.attribute-mappings.0.index=2
-quarkus.security.jdbc.principal-query.attribute-mappings.0.to=groups
-```
+1. Write one query that takes the login name as its only parameter and returns the password hash and the role, for example `SELECT password, role FROM legacy_users WHERE login=?`.
+2. Configure the realm as in [api.md](./api.md#jdbc-identity-store). Map the role column to `groups`.
+3. If the roles are in another table, add a [separate roles query](./configuration.md#separate-roles-query).
+4. If the salt and the iteration count have their own columns, describe the [bcrypt layout](./configuration.md#non-mcf-bcrypt-layout).
 
 Prefer JDBC when the identity schema is stable, simple, and already managed outside the application model.
 
@@ -76,19 +82,12 @@ When to use:
 - The application must not store passwords locally.
 - Group membership should be resolved from LDAP rather than relational tables.
 
-Configuration:
+Steps:
 
-```properties
-quarkus.security.ldap.enabled=true
-quarkus.security.ldap.dir-context.url=ldaps://ldap.example.com:636
-quarkus.security.ldap.dir-context.principal=uid=admin,ou=system
-quarkus.security.ldap.dir-context.password=secret
-quarkus.security.ldap.identity-mapping.rdn-identifier=uid
-quarkus.security.ldap.identity-mapping.search-base-dn=ou=Users,dc=example,dc=com
-quarkus.security.ldap.identity-mapping.attribute-mappings."cn".from=cn
-quarkus.security.ldap.identity-mapping.attribute-mappings."cn".filter=(member=uid={0},ou=Users,dc=example,dc=com)
-quarkus.security.ldap.identity-mapping.attribute-mappings."cn".filter-base-dn=ou=Roles,dc=example,dc=com
-```
+1. Configure the connection, the bind identity, and the user search as in [api.md](./api.md#ldap-identity-store). Use `ldaps://`, because the bind password and the user passwords travel over this connection.
+2. Map the groups with a filter that matches your directory layout, and check one user with and one without the group.
+3. If users are nested below the base DN, turn on the [recursive search](./configuration.md#recursive-search).
+4. Add the [cache](#pattern-cache-ldap-lookups-carefully) only after logins work.
 
 Prefer LDAP when identity lifecycle belongs to enterprise infrastructure, not the app database.
 
@@ -134,13 +133,23 @@ Configuration:
 
 ```properties
 quarkus.security.ldap.cache.enabled=true
-quarkus.security.ldap.cache.max-age=60s
+quarkus.security.ldap.cache.max-age=30s
 quarkus.security.ldap.cache.size=500
 ```
 
 Start with a short max age. Increase it only after confirming the staleness tradeoff is acceptable.
 
+## Pattern: Use properties-file users for local development
+
+When to use:
+
+- You need a few fixed users for a demo or for `@QuarkusTest`.
+- No database or directory should be needed.
+
+Define the users as in [api.md](./api.md#properties-file-identity-store), and keep the realm in `%dev` and `%test` only. For tests that only need an identity, not a login, `@TestSecurity` is simpler; see [../security-testing/README.md](../security-testing/README.md).
+
 ## See Also
 
 - [`../data-orm/README.md`](../data-orm/README.md) - ORM setup details behind JPA-backed identity entities
 - [`../data-panache/README.md`](../data-panache/README.md) - Panache variants for JPA-backed user models
+- [../security-testing/README.md](../security-testing/README.md) - Test identities without a login
