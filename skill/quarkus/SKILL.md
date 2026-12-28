@@ -10,7 +10,7 @@ metadata:
 # Quarkus
 
 Use this as the entrypoint skill for Quarkus work in any kind of project.
-Use decision tree below to find the right domain, then load detailed references.
+Use the decision tree below to find the right module, then read the files that the task needs from `references/<module>/`.
 
 The references are verified against Quarkus 3.40 (LTS). Check the platform version in the build file first. On another version, confirm property names, defaults, and extension names before relying on them.
 
@@ -148,6 +148,17 @@ What do you need?
    └─ Databases, brokers, and other services started automatically in dev and test, Compose, Dev UI, Dev MCP
       └─ dev-services
 ```
+
+## Files to read
+
+| Task | Files in the module |
+|------|---------------------|
+| Set up a project or configure a feature | `README.md`, `configuration.md` |
+| Implement a feature | `README.md`, `api.md`, `patterns.md` |
+| Find the cause of an error | `gotchas.md` |
+| Write tests | `testing.md` if the module has one, otherwise `patterns.md`, plus the `testing` module |
+
+`service-communication`, `observability`, and `native-and-packaging` help you choose. Start with their `README.md`.
 
 ## Names that changed
 

@@ -1,6 +1,6 @@
 # Quarkus Skill for AI Coding Assistants
 
-Quarkus platform reference docs and installable skill for AI coding assistants, including OpenCode, Codex, Cursor, Claude Code, Gemini CLI, and GitHub Copilot.
+Quarkus platform reference docs as an installable skill for AI coding assistants, such as Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, and OpenCode.
 
 Use this repository to get concise, example-first guidance for building and troubleshooting Quarkus applications. The references are verified against Quarkus 3.40 (LTS).
 
@@ -23,48 +23,27 @@ Not covered: extension development, Kotlin, the Spring compatibility extensions,
 
 ## Install
 
-### AI Agents
-
-Add the skill to your AI coding assistant for richer context:
-
 ```bash
 npx skills add b6k-dev/quarkus-skill
 ```
 
-This works with many different tools including: Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, Goose, OpenCode, Windsurf.
-
-
-### Opencode 
-
-Local installation (current project only):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/b6k-dev/quarkus-skill/main/install.sh | bash
-```
-
-Global installation (available in all projects):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/b6k-dev/quarkus-skill/main/install.sh | bash -s -- --global
-```
+The [skills CLI](https://github.com/vercel-labs/skills) finds the coding assistants on your machine and installs the skill for the current project. Add `-g` to install it for all your projects, or `-a <agent>` to choose the assistant yourself.
 
 ## Usage
 
-Once installed, the skill appears in OpenCode's `<available_skills>` list. The agent can load it automatically when working on Quarkus tasks.
-
-Use the `/quarkus` command to load the skill and get contextual guidance:
+Once installed, the skill appears in your AI coding assistant's list of available skills. The assistant loads it automatically when it works on a Quarkus task. You can also ask for it by name:
 
 ```text
-/quarkus add REST API with validation and OpenAPI docs
+Use the quarkus skill to add a REST API with validation and OpenAPI docs
 ```
 
-### Updating
+## Update
 
-To update to the latest version:
-
-```text
-/quarkus --update-skill
+```bash
+npx skills update quarkus
 ```
+
+If you installed an earlier version with `install.sh`, delete `.opencode/skills/quarkus` and `.opencode/command/quarkus.md` first, then install the skill as shown above. A global installation has both below `~/.config/opencode`.
 
 ## License
 
