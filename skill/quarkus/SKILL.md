@@ -4,7 +4,7 @@ description: Guides Quarkus development across REST, GraphQL, WebSockets, CDI, c
 license: MIT
 metadata:
   author: b6k-dev
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Quarkus
