@@ -1,133 +1,123 @@
 # Quarkus gRPC Configuration Reference
 
-Use this file for high-value gRPC server, client, TLS, transport, and code generation settings.
+Use this file for gRPC server, client, TLS, transport, and code generation settings.
 
 ## High-value properties
 
 | Property | Default | Use when |
 |----------|---------|----------|
-| `quarkus.grpc.server.use-separate-server` | `true` | You want a dedicated gRPC server instead of the shared Quarkus HTTP server |
-| `quarkus.grpc.server.host` | `0.0.0.0` | The server must bind to a specific interface |
-| `quarkus.grpc.server.port` | `9000` | The dedicated gRPC server port must change |
-| `quarkus.grpc.server.test-port` | `9001` | Tests should use a different dedicated gRPC port |
-| `quarkus.grpc.server.plain-text` | `true` | TLS should be enabled or disabled explicitly |
-| `quarkus.grpc.server.max-inbound-message-size` | mode-dependent | Requests may exceed the default message size |
-| `quarkus.grpc.server.max-inbound-metadata-size` | implementation default | Large metadata headers must be accepted |
-| `quarkus.grpc.server.enable-reflection-service` | `false` outside dev | Reflection should stay available in test or production |
-| `quarkus.grpc.server.instances` | `1` | Server handling should scale across more event loops |
-| `quarkus.grpc.clients.<name>.host` | `localhost` | A client should target a specific service host |
-| `quarkus.grpc.clients.<name>.port` | `9000` | A client should target a specific service port |
-| `quarkus.grpc.clients.<name>.plain-text` | auto | Client transport mode must be explicit |
-| `quarkus.grpc.clients.<name>.deadline` | - | Calls should fail after a bounded duration |
-| `quarkus.grpc.clients.<name>.name-resolver` | `dns` | Service discovery should use Stork instead of plain DNS |
-| `quarkus.grpc.clients.<name>.keep-alive-time` | - | Long-lived channels need keepalive tuning |
-| `quarkus.grpc.clients.<name>.flow-control-window` | `1048576` | Large streamed responses need better throughput |
-| `quarkus.grpc.clients.<name>.max-inbound-message-size` | implementation default | Large responses must be accepted |
-| `quarkus.grpc.codegen.proto-directory` | `src/main/proto` | Proto files live outside the default build path |
-| `quarkus.generate-code.grpc.scan-for-proto` | `none` | Stubs should be generated from proto files in dependencies |
-| `quarkus.generate-code.grpc.scan-for-imports` | protobuf imports only | Imported proto files should be scanned from more dependencies |
+| `quarkus.grpc.server.use-separate-server` | `true` | Serve gRPC from a dedicated Netty server. `false` moves gRPC onto the Quarkus HTTP server |
+| `quarkus.grpc.server.port` | `9000` | The separate server port must change. With `use-separate-server=false`, `quarkus.http.port` applies |
+| `quarkus.grpc.server.test-port` | `9001` | Port of the separate server in `@QuarkusTest` |
+| `quarkus.grpc.server.plain-text` | `true` | Serve plain text. Set `false` to serve TLS. Setting `ssl.certificate` also disables plain text |
+| `quarkus.grpc.server.max-inbound-message-size` | - | Requests larger than the default (`256 KB` unified, `4 MB` separate). Value is bytes |
+| `quarkus.grpc.server.max-inbound-metadata-size` | - | Metadata larger than the default must be accepted. Value is bytes |
+| `quarkus.grpc.server.ssl.client-auth` | `none` | Require client certificates (`REQUIRED`) on the separate server |
+| `quarkus.grpc.server.enable-reflection-service` | `false` | `grpcurl` must work outside dev mode (dev mode enables reflection already) |
+| `quarkus.grpc.server.instances` | `1` | Server handling should spread across more event loops |
+| `quarkus.grpc.server.xds.enabled` | `false` | Serve through xDS (see xDS section) |
+| `quarkus.grpc.server.health.enabled` | `true` | Add a gRPC readiness check to SmallRye Health (build time) |
+| `quarkus.grpc.server.grpc-health.enabled` | `true` | Expose the standard `grpc.health.v1` service (build time) |
+| `quarkus.grpc.clients.<name>.host` | `localhost` | The client must target a specific host |
+| `quarkus.grpc.clients.<name>.port` | `9000` | The client must target a specific port |
+| `quarkus.grpc.clients.<name>.test-port` | - | Tests need a fixed port. Without it, tests use the port of the running test server |
+| `quarkus.grpc.clients.<name>.plain-text` | - | Explicit transport mode. Default is plain text unless `ssl.trust-store` is set |
+| `quarkus.grpc.clients.<name>.use-quarkus-grpc-client` | `false` | Use the Vert.x based client, which reads `tls.*` and `tls-configuration-name` |
+| `quarkus.grpc.clients.<name>.tls-configuration-name` | - | TLS comes from a named `quarkus.tls.<name>.*` configuration (Vert.x client only) |
+| `quarkus.grpc.clients.<name>.deadline` | - | Every call through this client must fail after a bounded duration |
+| `quarkus.grpc.clients.<name>.name-resolver` | `dns` | Host is a Stork service name when set to `stork` |
+| `quarkus.grpc.clients.<name>.flow-control-window` | - | Large streamed responses need more throughput. Default is 1 MiB |
+| `quarkus.grpc.clients.<name>.max-inbound-message-size` | - | Responses larger than the default (4 MB). Value is bytes |
+| `quarkus.grpc.clients.<name>.max-inbound-metadata-size` | - | Response metadata larger than the default (8192 bytes). Value is bytes |
+
+Clients are named by `@GrpcClient("<name>")`, or by the field name when no value is given.
+
+## Code generation properties
+
+Build-time settings, set in `application.properties` or in the build plugin.
+
+| Property | Default | Use when |
+|----------|---------|----------|
+| `quarkus.grpc.codegen.proto-directory` | - | Proto files live outside `src/main/proto` (the default). Set it in the build plugin (build time) |
+| `quarkus.grpc.codegen.skip` | `false` | Skip gRPC generation (build time) |
+| `quarkus.generate-code.grpc.scan-for-proto` | `none` | Stubs should come from `.proto` files in dependencies (`groupId:artifactId` list) |
+| `quarkus.generate-code.grpc.scan-for-imports` | `com.google.protobuf:protobuf-java` | Imported `.proto` files come from other dependencies |
+| `quarkus.generate-code.grpc.descriptor-set.generate` | `false` | A protobuf descriptor set is written to the build output. Quarkus does not read it at runtime |
+| `quarkus.generate-code.grpc.descriptor-set.name` | `descriptor_set.dsc` | Name of the descriptor set file |
+| `quarkus.generate-code.grpc.descriptor-set.output-dir` | - | Output location relative to the build directory (Maven default `target/generated-sources/grpc`) |
 
 ## Server mode selection
 
-Use the shared Quarkus HTTP server when you want REST and gRPC on the same listener:
+Shared HTTP server, so REST and gRPC use one listener. Most `quarkus.grpc.server.*` transport settings stop applying; use `quarkus.http.*` instead, and gRPC answers on the HTTP port (`8080` here, not `9000`):
 
 ```properties
 quarkus.grpc.server.use-separate-server=false
 quarkus.http.port=8080
 ```
 
-In unified server mode, most transport settings come from the HTTP server configuration instead of dedicated gRPC server properties.
+The default is a dedicated Netty server on port `9000`, with test port `9001`. Change them with `quarkus.grpc.server.port` and `quarkus.grpc.server.test-port`.
 
-Use the dedicated gRPC server when you want an isolated port or Netty-specific tuning:
-
-```properties
-quarkus.grpc.server.use-separate-server=true
-quarkus.grpc.server.host=0.0.0.0
-quarkus.grpc.server.port=9000
-quarkus.grpc.server.test-port=9001
-```
-
-## Client target configuration
-
-Point a named client at another service:
-
-```properties
-quarkus.grpc.clients.orders.host=orders.internal
-quarkus.grpc.clients.orders.port=9000
-quarkus.grpc.clients.orders.plain-text=true
-```
-
-The `orders` segment must match the `@GrpcClient("orders")` value, or the field name when no value is provided.
+For random ports, set `quarkus.grpc.server.port=0` and `quarkus.grpc.server.test-port=0`. In unified mode use `quarkus.http.port=0` and `quarkus.http.test-port=0`. In tests, clients injected with `@GrpcClient` find the port by themselves. Any other client gets it from an injected `io.quarkus.grpc.runtime.GrpcServer` with `getPort()`.
 
 ## TLS server configuration
 
-Unified server mode with centralized TLS configuration:
+Unified server mode uses the centralized TLS configuration of the HTTP server:
 
 ```properties
 quarkus.grpc.server.use-separate-server=false
 quarkus.grpc.server.plain-text=false
 
 quarkus.tls.key-store.p12.path=certs/grpc-server.p12
-quarkus.tls.key-store.p12.password=changeit
+quarkus.tls.key-store.p12.password=${KEYSTORE_PASSWORD}
 quarkus.http.insecure-requests=disabled
 ```
 
-Dedicated gRPC server with PEM files:
+Dedicated gRPC server with PEM files. The separate server reads its own `ssl.*` keys and does not use the TLS registry:
 
 ```properties
-quarkus.grpc.server.plain-text=false
 quarkus.grpc.server.ssl.certificate=tls/server.pem
 quarkus.grpc.server.ssl.key=tls/server.key
 ```
 
-If TLS is enabled, make sure the client and server agree on both encryption and trust material.
+Require client certificates on the separate server:
+
+```properties
+quarkus.grpc.server.ssl.trust-store=tls/ca.jks
+quarkus.grpc.server.ssl.trust-store-password=${TRUSTSTORE_PASSWORD}
+quarkus.grpc.server.ssl.client-auth=REQUIRED
+```
 
 ## TLS client configuration
 
-Quarkus gRPC client with centralized TLS config:
+Centralized TLS, Vert.x client. The default `quarkus.tls.*` trust store is used when `tls-configuration-name` is not set:
 
 ```properties
 quarkus.tls.trust-store.p12.path=certs/grpc-client-truststore.p12
-quarkus.tls.trust-store.p12.password=changeit
+quarkus.tls.trust-store.p12.password=${TRUSTSTORE_PASSWORD}
 
 quarkus.grpc.clients.orders.use-quarkus-grpc-client=true
 quarkus.grpc.clients.orders.plain-text=false
 ```
 
-Quarkus gRPC client with client-local trust material:
+Client-local trust, Vert.x client. Hostname verification is on by default:
 
 ```properties
 quarkus.grpc.clients.orders.use-quarkus-grpc-client=true
 quarkus.grpc.clients.orders.plain-text=false
 quarkus.grpc.clients.orders.tls.enabled=true
 quarkus.grpc.clients.orders.tls.trust-certificate-pem.certs=certs/ca.crt
-quarkus.grpc.clients.orders.tls.verify-hostname=true
 ```
 
-The `tls.*` client properties shown here apply when `quarkus.grpc.clients.<name>.use-quarkus-grpc-client=true`.
+The default Java gRPC client reads `ssl.trust-store` instead, and supports PEM only. Avoid `tls.trust-all=true` outside short-lived local development.
 
-Avoid `tls.trust-all=true` outside short-lived local development.
+## Discovery
 
-## Discovery and static endpoints
-
-Static DNS host:
-
-```properties
-quarkus.grpc.clients.orders.host=orders.internal
-quarkus.grpc.clients.orders.port=9000
-quarkus.grpc.clients.orders.name-resolver=dns
-```
-
-Stork-backed discovery:
+Stork discovery, where `host` is a Stork service name. Define that service under `quarkus.stork."<service>".*` (see [../service-communication-rest/configuration.md](../service-communication-rest/configuration.md)):
 
 ```properties
 quarkus.grpc.clients.orders.host=orders-service
 quarkus.grpc.clients.orders.name-resolver=stork
-quarkus.grpc.clients.orders.stork.deadline=5000
-quarkus.grpc.clients.orders.stork.retries=3
 ```
-
-Use plain host and port for small static environments; use Stork when service instances are dynamic.
 
 ## Deadlines and keepalive
 
@@ -135,47 +125,41 @@ Use plain host and port for small static environments; use Stork when service in
 quarkus.grpc.clients.orders.deadline=2s
 quarkus.grpc.clients.orders.keep-alive-time=30s
 quarkus.grpc.clients.orders.keep-alive-timeout=10s
-quarkus.grpc.clients.orders.keep-alive-without-calls=false
 ```
 
-Prefer conservative keepalive values unless you have confirmed idle channel drops from proxies or load balancers.
+`keep-alive-without-calls` (default `false`) controls whether pings run when no RPC is outstanding. Use conservative values unless you have confirmed idle channel drops from proxies or load balancers.
 
 ## Message size and flow control
 
+Set limits in bytes on the side that receives the message:
+
 ```properties
-quarkus.grpc.server.max-inbound-message-size=8M
-quarkus.grpc.clients.orders.max-inbound-message-size=8M
-quarkus.grpc.clients.orders.max-inbound-metadata-size=16K
+quarkus.grpc.server.max-inbound-message-size=8388608
+quarkus.grpc.clients.orders.max-inbound-message-size=8388608
+quarkus.grpc.clients.orders.max-inbound-metadata-size=16384
 quarkus.grpc.clients.orders.flow-control-window=10485760
 ```
 
-Increase these only for known large payloads or streams; oversized limits make accidental misuse harder to notice.
+Increase these only for known large payloads or streams. The keys are `int` byte counts: write `8388608`, not `8M`.
 
-## Local development choices
+## Metrics
 
-Random port in tests or local runs:
+gRPC client and server metrics are enabled automatically with `quarkus-micrometer`. Disable them with `quarkus.micrometer.binder.grpc-server.enabled=false` and `quarkus.micrometer.binder.grpc-client.enabled=false` (build time).
 
-```properties
-quarkus.grpc.server.port=0
-quarkus.grpc.server.test-port=0
-```
+## xDS
 
-Shared HTTP server in dev when you also expose REST:
+Requires `io.quarkus:quarkus-grpc-xds`. With xDS configured, `plain-text` is disabled automatically.
 
 ```properties
-quarkus.grpc.server.use-separate-server=false
-quarkus.http.port=8080
+quarkus.grpc.clients.<client-name>.name-resolver=xds
+quarkus.grpc.clients.<client-name>.port=30051
+quarkus.grpc.server.xds.enabled=true
+quarkus.grpc.server.port=30051
 ```
 
-Reflection outside dev mode:
+## Code generation examples
 
-```properties
-quarkus.grpc.server.enable-reflection-service=true
-```
-
-## Code generation properties
-
-Custom proto directory:
+Custom proto directory, in the `quarkus-maven-plugin` `<properties>` block (Gradle: `quarkusBuildProperties`):
 
 ```xml
 <plugin>
@@ -194,16 +178,17 @@ Custom proto directory:
 </plugin>
 ```
 
-Generate stubs from dependency-provided proto files:
+Generate stubs from `.proto` files in a dependency. Dependencies that ship only generated classes need a Jandex index instead (see [gotchas.md](./gotchas.md)):
 
 ```properties
 quarkus.generate-code.grpc.scan-for-proto=com.acme:contracts
 quarkus.generate-code.grpc.scan-for-imports=all
 ```
 
-Descriptor set generation can help tooling that needs schema metadata at runtime:
+To use a local `protoc` binary, set `quarkus.grpc.protoc-path` (for example `-Dquarkus.grpc.protoc-path=/path/to/protoc`). The Java plugin is still downloaded.
 
-```properties
-quarkus.generate-code.grpc.descriptor-set.generate=true
-quarkus.generate-code.grpc.descriptor-set.name=orders.dsc
-```
+## See Also
+
+- [../service-communication/README.md](../service-communication/README.md) - Choosing gRPC over REST or messaging
+- [../web-http/README.md](../web-http/README.md) - Centralized TLS registry and HTTP server settings used by unified gRPC mode
+- [../service-communication-rest/README.md](../service-communication-rest/README.md) - Stork service discovery settings

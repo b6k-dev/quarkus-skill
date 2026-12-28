@@ -40,73 +40,63 @@ public class CustomerGateway {
 }
 ```
 
-## Pattern: Propagate auth or correlation headers
+Keep the interface free of business logic. The gateway maps `CustomerView` to what the service layer needs.
+
+## Pattern: Forward caller headers
 
 When to use:
 
-- Downstream services need caller identity, bearer tokens, or request IDs.
+- The downstream service needs the caller's identity or a request ID from the incoming request.
 
 Example:
 
 ```java
-import org.eclipse.microprofile.rest.client.annotation.ClientHeaderParam;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import org.eclipse.microprofile.rest.client.annotation.RegisterClientHeaders;
+import org.eclipse.microprofile.rest.client.inject.RegisterRestClient;
 
 @Path("/reports")
 @RegisterRestClient(configKey = "report-api")
-@ClientHeaderParam(name = "Authorization", value = "{authorization}")
-@ClientHeaderParam(name = "X-Request-Id", value = "{requestId}")
+@RegisterClientHeaders
 public interface ReportClient {
     @GET
+    @Path("/summary")
     ReportSummary summary();
-
-    default String authorization(String name) {
-        return SecurityContextHolder.bearerToken();
-    }
-
-    default String requestId(String name) {
-        return RequestIds.current();
-    }
 }
 ```
 
-Keep propagation logic at the client edge instead of scattering header code through services.
+```properties
+org.eclipse.microprofile.rest.client.propagateHeaders=Authorization,X-Request-Id
+```
 
-## Pattern: Combine REST client with fault tolerance
+- The listed headers are copied from the incoming HTTP request onto the outgoing call. The factory reads the current request, so headers are copied only for calls made while handling a request.
+- Headers the service creates itself (a new trace ID per call) belong to `@ClientHeaderParam`. See [api.md](./api.md#headers-on-every-call).
+- If the service must obtain its own access token, use [../security-oidc-client/README.md](../security-oidc-client/README.md) instead of forwarding the incoming one.
+
+## Pattern: Discover the service with Stork
 
 When to use:
 
-- A downstream dependency is important but can fail transiently.
+- The downstream has several instances and you want Stork to pick one per call.
 
 Example:
 
 ```java
-import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.inject.Inject;
-import org.eclipse.microprofile.faulttolerance.CircuitBreaker;
-import org.eclipse.microprofile.faulttolerance.Fallback;
-import org.eclipse.microprofile.faulttolerance.Retry;
-import org.eclipse.microprofile.rest.client.inject.RestClient;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.MediaType;
+import org.eclipse.microprofile.rest.client.inject.RegisterRestClient;
 
-@ApplicationScoped
-public class QuoteService {
-    @Inject
-    @RestClient
-    QuoteClient quotes;
-
-    @Retry(maxRetries = 2, delay = 200)
-    @CircuitBreaker(requestVolumeThreshold = 4, failureRatio = 0.5, delay = 1000)
-    @Fallback(fallbackMethod = "cachedQuote")
-    public Quote load(String sku) {
-        return quotes.quote(sku);
-    }
-
-    Quote cachedQuote(String sku) {
-        return Quote.unavailable(sku);
-    }
+@RegisterRestClient(baseUri = "stork://my-service")
+public interface MyService {
+    @GET
+    @Produces(MediaType.TEXT_PLAIN)
+    String get();
 }
 ```
 
-Put retries and fallbacks on the service method that owns the business decision, not blindly on every client method.
+Inject it with `@RestClient` like any other client. The `my-service` name must match the `quarkus.stork.my-service.*` properties. See [configuration.md](./configuration.md#service-discovery-with-stork).
 
 ## Pattern: Compose non-blocking downstream calls
 
@@ -127,34 +117,60 @@ public Uni<OrderView> loadOrder(String id) {
 }
 ```
 
-Keep the full chain reactive; avoid `.await().indefinitely()` in request paths.
+Keep the full chain reactive. Avoid `.await().indefinitely()` in request paths.
 
-## Pattern: Choose JSON unless the contract needs multipart
+## Pattern: Relay a downstream event stream
 
 When to use:
 
-- Most service calls exchange structured data only.
-- A subset of calls must send files plus metadata.
+- A downstream service publishes Server-Sent Events and this service must forward the payloads.
 
 Example:
 
 ```java
-import jakarta.ws.rs.Consumes;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.smallrye.mutiny.Multi;
+import io.smallrye.mutiny.unchecked.Unchecked;
+import jakarta.inject.Inject;
+import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
-import jakarta.ws.rs.POST;
 import jakarta.ws.rs.core.MediaType;
-import org.jboss.resteasy.reactive.PartType;
-import org.jboss.resteasy.reactive.RestForm;
+import org.eclipse.microprofile.rest.client.inject.RestClient;
+import org.jboss.resteasy.reactive.RestStreamElementType;
 
-@POST
-@Path("/imports/json")
-ImportRequest submit(ImportRequest request);
+@Path("/price-feed")
+public class PriceRelayResource {
+    @Inject
+    @RestClient
+    PriceStreamClient upstream;
 
-@POST
-@Path("/imports/upload")
-@Consumes(MediaType.MULTIPART_FORM_DATA)
-ImportResult upload(@RestForm("file") byte[] file,
-                    @RestForm @PartType(MediaType.APPLICATION_JSON) ImportMetadata metadata);
+    @Inject
+    ObjectMapper mapper;
+
+    @GET
+    @RestStreamElementType(MediaType.APPLICATION_JSON)
+    public Multi<Price> prices() {
+        return upstream.stream()
+                .map(Unchecked.function(json -> mapper.readValue(json, Price.class)));
+    }
+}
 ```
 
-Default to JSON for ordinary RPC-style calls; reserve multipart for contracts that truly include binary parts.
+- `PriceStreamClient` is the interface from [api.md](./api.md#streaming-and-server-sent-events). Its filter drops keep-alive comments.
+- To forward the payload unchanged, return `Multi<String>` and leave out `map`.
+- Each browser connection opens its own connection to the downstream service. To share one, see [../concurrency/patterns.md](../concurrency/patterns.md#pattern-send-live-events-to-many-subscribers).
+
+## Pattern: Put resilience on the business method
+
+When to use:
+
+- A downstream dependency is important but can fail transiently.
+
+Put retry, timeout, circuit breaker and fallback annotations on the service method that makes the business decision, not on every client method. The annotations belong to MicroProfile Fault Tolerance; see [../fault-tolerance/README.md](../fault-tolerance/README.md).
+
+## See Also
+
+- [../service-communication/patterns.md](../service-communication/patterns.md) - Choosing REST, gRPC or messaging
+- [../web-rest/README.md](../web-rest/README.md) - Server endpoints that call these clients
+- [../security-oidc-client/README.md](../security-oidc-client/README.md) - Access tokens for outgoing calls
+- [../fault-tolerance/README.md](../fault-tolerance/README.md) - Retries, timeouts, circuit breakers, and fallbacks

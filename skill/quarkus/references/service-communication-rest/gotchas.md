@@ -6,43 +6,59 @@ Common outbound REST client pitfalls, symptoms, and fixes.
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| Unsatisfied dependency for a client interface | The interface is missing `@RegisterRestClient` or the injection point is missing `@RestClient` | Add both annotations so Quarkus can create and select the client bean |
-| Client works in one place but not another | The bean scope or qualifier changed unexpectedly | Keep client injection points explicit and scope changes deliberate |
+| Unsatisfied dependency for a client interface | The interface is missing `@RegisterRestClient`, or the injection point is missing `@RestClient` | Add both annotations |
+| Client config is ignored | Properties are keyed by the fully qualified name, but the interface moved packages or the key does not match | Use `configKey` and the same key in `quarkus.rest-client.<key>.*` |
 
 ## Configuration mistakes
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| Startup or first call fails because the base URL is missing | No `quarkus.rest-client.<client>.url` property exists for the client | Set the URL for the `configKey` or fully qualified client name |
-| Refactor breaks configuration silently | Properties are keyed by the interface name and the class moved packages | Use `configKey` so config names stay stable |
-| Requests go to the wrong host in tests or multi-tenant flows | `@Url` override and configured URL are mixed carelessly | Use configured URLs by default and reserve `@Url` for explicit per-call overrides |
+| `IllegalArgumentException: Unable to determine the proper baseUrl/baseUri` on the first call | No `url` or `uri` property for the client, and no `baseUri` attribute on `@RegisterRestClient` | Set `quarkus.rest-client.<client>.url`. The client still injects without it |
+| Startup fails with `Expected a long value, got "2S"` or `"500ms"` | Timeouts are plain milliseconds | Use `connect-timeout=2000` and `read-timeout=500` |
+| Startup fails with `SRCFG00039: The config property quarkus.rest-client.enable-response-decompression.connect-timeout ...` | `quarkus.rest-client.enable-compression` is set, but the application has no `@RegisterRestClient` interface, only clients built with `QuarkusRestClientBuilder` | Remove the key and call `enableCompression(true)` on the builder |
+| Startup fails with a proxy configuration error | Only one of `quarkus.proxy.<name>.username` or `password` is set | Set both, or neither |
+| Deprecated proxy keys still in use | `proxy-address`, `proxy-user`, `proxy-password` and `non-proxy-hosts` are deprecated | Use `proxy-configuration-name` with a `quarkus.proxy.<name>.*` entry |
+| Requests go to the wrong host | A `@Url` argument overrides the configured URL | Pass `null` to keep the configured URL, or stop passing `@Url` |
+| The client returns the 3xx response instead of following it | `follow-redirects` is off by default, and a `@ClientRedirectHandler` alone does nothing | Set `quarkus.rest-client.<client>.follow-redirects=true`. A `POST` or `PUT` is not repeated even then, see [api.md](./api.md#redirect-handling) |
+| A redirected `POST` arrives without its body, or a redirected call gets `401` | The request of a `@ClientRedirectHandler` has no body and no headers | Remove the handler. Send the request again, see [api.md](./api.md#redirect-handling) |
 
 ## Blocking and reactive mismatch
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| Event-loop blocked warnings appear under load | A blocking client call runs inside a reactive request path | Use `Uni`-returning client methods or shift blocking work off the event loop |
-| Reactive code loses its benefit | The flow calls `.await().indefinitely()` too early | Keep the chain reactive until the boundary that can safely block |
+| Status 500, and the log shows `BlockingNotAllowedException` and `A blocking operation occurred on the IO thread` | A plain (blocking) client method runs on the event loop, for example in an endpoint that returns `Uni` | Return `Uni` or `CompletionStage` from the client method, or annotate the endpoint with `@Blocking` |
+| `IllegalStateException: The current thread cannot be blocked` | `.await().indefinitely()` runs on the event loop | Return the `Uni`, and continue with `map` or `flatMap`. On a worker thread `await()` works, but it blocks the thread like a plain client method |
+| `BlockingNotAllowedException` in an exception mapper that reads the body | Mappers run on the event loop by default | Annotate the mapper with `@Blocking` (`io.smallrye.common.annotation.Blocking`) |
+| Retrying a `CompletionStage` result sends no new request | The request starts when the method is called. A `Uni` sends one request per subscription | Call the client method again for each attempt |
 
 ## Response and error mapping
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| Useful error payload details are lost | Exceptions are thrown before the response body is mapped intentionally | Use `RestResponse<T>` or a client exception mapper when status and body both matter |
-| All non-2xx responses become generic failures | No client-specific exception mapping exists | Add `@ClientExceptionMapper` or a registered response mapper for expected statuses |
-| Success payload mapping fails on schema drift | The downstream adds fields or changes media type unexpectedly | Validate media types explicitly and configure JSON strictness where needed |
+| Every status 400 and above throws `ClientWebApplicationException`, also with the return type `Response` or `RestResponse<T>` | The default exception mapper is active for every return type | Map expected statuses with `@ClientExceptionMapper`. To get the status as a value, return `Response` or `RestResponse<T>` and set `quarkus.rest-client.<client>.disable-default-mapper=true` |
+| A mapper applies to clients that should not use it | A `@Provider` mapper is registered for every client | Remove `@Provider` and use `@RegisterProvider` on the interface that needs it |
 
 ## Headers, auth, and transport settings
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| Downstream rejects requests as unauthorized | Required auth or tenant headers are not propagated | Centralize header generation with `@ClientHeaderParam`, filters, or token propagation support |
-| HTTPS calls fail only in internal environments | The service certificate chain is not trusted or hostname verification does not match | Configure the correct trust store and verify host settings |
-| High concurrency calls stall unexpectedly | Pool size, proxy, or timeout settings were left at unsuitable defaults | Set connection pool, proxy, connect timeout, and read timeout intentionally per client |
+| Downstream rejects requests as unauthorized | The auth or tenant header is not sent | Add `@ClientHeaderParam`, `@HeaderParam`, `@ClientBasicAuth`, or `propagateHeaders` |
+| Forwarded header is missing in a background job | Header propagation reads the incoming request, which a job does not have | Send the header explicitly from the job |
+| HTTPS calls fail only in internal environments | The downstream certificate chain is not trusted | Configure `trust-store`, or a named TLS configuration |
+| Calls stall under high concurrency | The pool is too small or the timeouts are at their defaults (30 s read) | Tune `connection-pool-size`, `connect-timeout`, and `read-timeout` per client |
+| Multi-value query parameters arrive in the wrong format | The default style is `multi-pairs` | Set `query-param-style` to match the downstream |
+
+## Scope and behavior changes
+
+| Symptom | Likely cause | Fix |
+|---------|--------------|-----|
+| One client instance is shared by every request | Declarative clients are `@ApplicationScoped` by default | Set `quarkus.rest-client.<client>.scope` (build time) if another scope is needed |
+| `Authorization` or `Cookie` values appear in logs | Setting `logging.masked-headers` replaces the default `Authorization,Cookie` | List every header that must be masked, including those two |
+| The log shows only the start of a body | `logging.body-limit` defaults to 100 characters | Raise it while troubleshooting |
 
 ## Testing blind spots
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| Unit tests pass but the real integration breaks | The test mocked service behavior but never exercised HTTP serialization or headers | Add a stub-server test for request shape, payload mapping, and error handling |
-| Stub tests are flaky | Shared ports or non-profile-scoped URLs leak across tests | Keep test URLs profile-scoped and isolate stub server lifecycle |
+| Unit tests pass but the integration breaks | The test mocked the client and never exercised HTTP serialization, headers, or status mapping | Add a WireMock test for the request shape and error mapping |
+| `@InjectMock` on the client is ignored in an integration test | Mocking does not apply to `@QuarkusIntegrationTest` | Use `@QuarkusTest`, or test against a stub server |

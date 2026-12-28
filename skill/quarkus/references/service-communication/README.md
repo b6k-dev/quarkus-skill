@@ -44,19 +44,23 @@ Do you need asynchronous delivery, buffering, replay, or broker-managed fan-out?
 
 ## Quick Routing
 
-1. REST client interfaces, HTTP config, retries, and testing -> `../service-communication-rest/README.md`
+1. REST client interfaces, HTTP config, Stork discovery, and testing -> `../service-communication-rest/README.md`
 2. Proto-first RPC, streaming, and generated stubs -> `../service-communication-grpc/README.md`
 3. Async cross-service events and durable delivery -> `../messaging/README.md`
+4. Calls to an existing GraphQL API -> `../web-graphql/README.md`
+5. Undo work across services after a failed step (saga with LRA) -> `./patterns.md`, pattern "Undo work across services with a saga (LRA)"
 
 ## In This Reference
 
-[patterns.md](./patterns.md) - Repeatable decision patterns for common service boundaries
-[gotchas.md](./gotchas.md) - Common transport-selection mistakes and fixes
+- [patterns.md](./patterns.md) - Repeatable decision patterns for common service boundaries
+- [gotchas.md](./gotchas.md) - Common transport-selection mistakes and fixes
 
 ## See Also
 
 - [../service-communication-rest/README.md](../service-communication-rest/README.md) - Typed outbound HTTP clients with Quarkus REST Client
 - [../service-communication-grpc/README.md](../service-communication-grpc/README.md) - Internal RPC with protobuf and HTTP/2
 - [../messaging/README.md](../messaging/README.md) - Broker-backed asynchronous communication across services
+- [../web-graphql/README.md](../web-graphql/README.md) - GraphQL server and the typesafe and dynamic GraphQL clients
+- [../fault-tolerance/README.md](../fault-tolerance/README.md) - Timeouts, retries, and circuit breakers around remote calls
 - [../web-rest/README.md](../web-rest/README.md) - Server-side HTTP endpoint implementation
 - [../openapi/README.md](../openapi/README.md) - REST contract generation and API documentation

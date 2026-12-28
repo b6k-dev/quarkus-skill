@@ -1,17 +1,10 @@
 # Quarkus Service Communication REST Testing Reference
 
-Use this file for outbound REST client tests that need HTTP-level verification with WireMock.
+Use this file for outbound REST client tests that need HTTP-level verification with WireMock, or a mocked client bean.
 
 ## Why WireMock fits this module
 
-WireMock is a strong fit when you need to test the real REST client boundary without calling the real external service.
-
-- Stub exact HTTP paths, methods, headers, query params, and payloads.
-- Return the same status codes and response bodies the downstream service would return.
-- Verify client-side mapping, retries, exception translation, and timeout handling.
-- Keep tests deterministic and fast enough for normal JVM test runs.
-
-This is the right tool when mock-bean tests are too shallow and full end-to-end tests against a real dependency are too heavy.
+WireMock tests the real REST client boundary without calling the real service. Stub exact paths, methods, headers, query params, and payloads, and return the status codes and bodies the downstream would return. Use it when mock-bean tests are too shallow and end-to-end tests are too heavy.
 
 ## Pattern: Start WireMock through a Quarkus test resource
 
@@ -44,6 +37,8 @@ public class CustomerApiWireMock implements QuarkusTestResourceLifecycleManager 
 
         return Map.of(
                 "quarkus.rest-client.customer-api.url",
+                wireMock.baseUrl(),
+                "quarkus.rest-client.inventory-api.url",
                 wireMock.baseUrl());
     }
 
@@ -57,7 +52,9 @@ public class CustomerApiWireMock implements QuarkusTestResourceLifecycleManager 
 }
 ```
 
-Use a `configKey` on the REST client so the test resource can override one stable property.
+- Return the URL of every client that the test calls. A client without a URL fails with `IllegalArgumentException` on its first call.
+- Use a `configKey` on the REST client so the test resource can override one stable property.
+- Stubs and recorded requests survive between tests. Call `CustomerApiWireMock.server().resetAll()` in a `@BeforeEach` method.
 
 ## Pattern: Exercise the real client from a `@QuarkusTest`
 
@@ -86,15 +83,18 @@ class CustomerClientTest {
 
     @Test
     void getsCustomerFromStub() {
-        CustomerApiWireMock.server().stubFor(get(urlEqualTo("/customers/42"))
+        String customerId = "42";
+        String customerPath = "/customers/42";
+
+        CustomerApiWireMock.server().stubFor(get(urlEqualTo(customerPath))
                 .willReturn(okJson("""
                         {"id":"42","name":"Ada"}
                         """)));
 
-        CustomerView customer = customers.get("42");
+        CustomerView customer = customers.get(customerId);
 
         assertEquals("Ada", customer.name());
-        CustomerApiWireMock.server().verify(getRequestedFor(urlEqualTo("/customers/42")));
+        CustomerApiWireMock.server().verify(getRequestedFor(urlEqualTo(customerPath)));
     }
 }
 ```
@@ -109,8 +109,6 @@ A practical set of scenarios worth keeping together for a REST client is:
 - HTTP success with a payload that still represents business failure.
 - HTTP auth or permission failure such as `401` or `403`.
 - Slow downstream behavior that should trigger a timeout path.
-
-That mix is especially valuable when the downstream API encodes some failures in the body instead of the status code.
 
 ## Pattern: Stub a business failure hidden inside `200 OK`
 
@@ -127,7 +125,7 @@ CustomerApiWireMock.server().stubFor(post(urlEqualTo("/messages"))
                 """)));
 ```
 
-Use this to validate body inspection and service-layer translation logic. Do not assume every failure is represented by a non-2xx status.
+Use this to test the code that inspects the body. Not every failure has a non-2xx status.
 
 ## Pattern: Stub authorization failures
 
@@ -140,7 +138,9 @@ Example:
 ```java
 CustomerApiWireMock.server().stubFor(get(urlPathEqualTo("/reports/daily"))
         .withHeader("Authorization", matching("Bearer .+"))
-        .willReturn(okJson("{" + "\"status\":\"READY\"}")));
+        .willReturn(okJson("""
+                {"status":"READY"}
+                """)));
 ```
 
 Add a negative test too:
@@ -151,13 +151,13 @@ CustomerApiWireMock.server().stubFor(get(urlPathEqualTo("/reports/daily"))
         .willReturn(aResponse().withStatus(401)));
 ```
 
-This keeps header propagation and fallback behavior under test at the real HTTP boundary.
+This keeps header propagation and error mapping under test at the real HTTP boundary.
 
-## Pattern: Simulate timeouts and retry paths
+## Pattern: Simulate timeouts
 
 When to use:
 
-- You need to prove timeout handling, retries, circuit breakers, or fallback behavior.
+- You need to prove the read timeout of a client.
 
 Example:
 
@@ -166,16 +166,71 @@ CustomerApiWireMock.server().stubFor(get(urlEqualTo("/inventory/42"))
         .willReturn(aResponse()
                 .withFixedDelay(3000)
                 .withStatus(200)
-                .withBody("{" + "\"id\":\"42\"}")));
+                .withHeader("Content-Type", "application/json")
+                .withBody("""
+                        {"id":"42"}
+                        """)));
 ```
 
-Pair this with a short test timeout:
+Pair this with a short test timeout in milliseconds:
 
 ```properties
-%test.quarkus.rest-client.inventory-api.read-timeout=500ms
+%test.quarkus.rest-client.inventory-api.read-timeout=500
 ```
 
-Use direct client tests to validate timeout behavior at the HTTP boundary. If you need to verify service-level `@Retry`, `@CircuitBreaker`, or fallback behavior, call the CDI service method that wraps the client instead of invoking the client bean directly.
+Use direct client tests to validate timeout behavior at the HTTP boundary. To verify retry, circuit breaker, or fallback behavior, call the CDI service method that wraps the client.
+
+## Pattern: Mock the client bean
+
+When to use:
+
+- The code under test only needs a canned client answer, and the HTTP contract is covered elsewhere.
+
+Add the test dependency (managed by the Quarkus BOM):
+
+```xml
+<dependency>
+    <groupId>io.quarkus</groupId>
+    <artifactId>quarkus-junit-mockito</artifactId>
+    <scope>test</scope>
+</dependency>
+```
+
+Example:
+
+```java
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.when;
+
+import io.quarkus.test.InjectMock;
+import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
+import org.eclipse.microprofile.rest.client.inject.RestClient;
+import org.junit.jupiter.api.Test;
+
+@QuarkusTest
+class PricingServiceTest {
+    @InjectMock
+    @RestClient
+    InventoryClient inventory;
+
+    @Inject
+    PricingService pricing;
+
+    @Test
+    void usesMockedAvailability() {
+        ItemAvailability available = new ItemAvailability(true);
+        when(inventory.get()).thenReturn(available);
+
+        ItemAvailability result = pricing.availability();
+
+        assertTrue(result.inStock());
+    }
+}
+```
+
+- `@InjectMock` with `@RestClient` replaces the bean for the test class. `QuarkusMock.installMockForType(mock, InventoryClient.class, RestClient.LITERAL)` installs a hand-written implementation instead.
+- Mocks are not applied under `@QuarkusIntegrationTest`. A mocked client also skips serialization and headers; keep a WireMock test for those.
 
 ## Pattern: Separate client tests from service tests
 
@@ -186,28 +241,21 @@ Use two layers of tests:
 
 Do not replace one with the other. They answer different questions.
 
-## Pattern: Reuse mappings in heavier integration tests
-
-When to use:
-
-- The application under test runs in a container or a broader component-test environment.
-
-A broader component-test flow can use a WireMock container with preloaded mappings. That is a good next step once single-service Quarkus tests are not enough.
-
-- Keep simple JVM tests with in-process WireMock for day-to-day development.
-- Move stable stub files into a mounted `mappings/` directory for containerized component tests.
-- Reuse the same downstream scenarios across local, CI, and broader environment tests.
-
 ## Dependency hint
 
-One common Maven test dependency is:
+WireMock is not managed by the Quarkus BOM. Define `wiremock.version` in your build, for example `3.13.3`:
 
 ```xml
 <dependency>
     <groupId>org.wiremock</groupId>
     <artifactId>wiremock</artifactId>
+    <version>${wiremock.version}</version>
     <scope>test</scope>
 </dependency>
 ```
 
-Use the WireMock artifact that matches your runtime and test stack conventions.
+For general Quarkus test setup, see [../testing/README.md](../testing/README.md).
+
+## See Also
+
+- [../testing/README.md](../testing/README.md) - Test structure, mocks, and test resources
