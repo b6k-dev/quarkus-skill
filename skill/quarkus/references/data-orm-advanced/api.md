@@ -129,6 +129,7 @@ public class TenantFromUser implements TenantResolver {
 
 - In this example the user has a role with the name of the tenant. A user without such a role and an anonymous caller get HTTP 403. With tokens, a claim can carry the tenant instead.
 - If a user can belong to several tenants, the request must name one, for example in a header. Check it with `identity.hasRole(tenant)`. Without the check, any caller can read the data of every tenant.
+- Do not take the tenant from `request().path()`. It is the raw path, but Quarkus checks permissions on the normalized path, so the two can name different tenants. With OIDC tenants, use `identity.getAttribute("tenant-id")`, see [Secure multiple tenants](../security-oidc/patterns.md#pattern-secure-multiple-tenants).
 - `CurrentVertxRequest.getCurrent()` gives access to the HTTP request, for example to its host name. It returns `null` when the resolver runs without a request, for example in a scheduled job, an async observer, or a test.
 - Code without a signed-in user, such as a scheduled job, needs another source for the tenant. See [patterns.md](./patterns.md#pattern-run-a-job-for-every-tenant).
 - `resolveTenantId()` must not return `null`. Hibernate rejects it with `IllegalStateException`.
@@ -291,3 +292,4 @@ public interface AccountRepository extends CrudRepository<Account, Long> {
 - [../data-datasources/README.md](../data-datasources/README.md) - Datasource setup that persistence units bind to
 - [../quarkus-data/README.md](../quarkus-data/README.md) - Static metamodel and Jakarta Data repositories
 - [../dependency-injection/README.md](../dependency-injection/README.md) - CDI qualifiers, producers, and dynamic lookup
+- [../security-oidc/README.md](../security-oidc/README.md) - OIDC tenants and the tenant of the signed-in user

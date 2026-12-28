@@ -46,6 +46,7 @@ Common security pitfalls, symptoms, and fixes.
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
 | `@RequestScoped` data is unavailable in `HttpSecurityPolicy` | Authorization ran before Jakarta REST request setup | Apply the policy to JAX-RS endpoints with `@AuthorizationPolicy` or `applies-to=jaxrs` |
+| A custom `HttpSecurityPolicy` that compares the path lets through variants such as `/reports/` or `/reports;x` | The policy uses `request().path()`, the raw path | Select the paths with `quarkus.http.auth.permission.<name>.paths`. Quarkus matches these variants too |
 | `@PermissionsAllowed` fails in native mode with custom permission classes | Custom `Permission` type is not registered for reflection | Register the permission class for reflection when needed |
 | `@PermissionsAllowed` always gives 403, and `checkPermissionBlocking(...)` throws a `NullPointerException` | A request filter replaced the `SecurityContext`. The replacement supports roles, but no permissions | Add roles and permissions with a `SecurityIdentityAugmentor` instead of replacing the `SecurityContext` |
 | Build fails with `Private method ... cannot be annotated with the @PermissionChecker annotation` or `The CDI bean is a dependent scoped bean` | The checker method is private, or its bean is `@Dependent` | Use a normal-scoped or `@Singleton` bean and a non-private method |

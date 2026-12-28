@@ -209,7 +209,8 @@ class PathTenantConfigResolver implements TenantConfigResolver {
     @Override
     public Uni<OidcTenantConfig> resolve(RoutingContext context,
             OidcRequestContext<OidcTenantConfig> requestContext) {
-        if (context.normalizedPath().startsWith("/tenant-c")) {
+        String path = context.normalizedPath().replaceAll(";[^/]*", "");
+        if (path.equals("/tenant-c") || path.startsWith("/tenant-c/")) {
             OidcTenantConfig config = OidcTenantConfig.authServerUrl("https://idp.example.com/realms/c")
                     .tenantId("tenant-c").clientId("multi-tenant-api").credentials("secret").build();
             return Uni.createFrom().item(config);
@@ -219,7 +220,7 @@ class PathTenantConfigResolver implements TenantConfigResolver {
 }
 ```
 
-Check `normalizedPath()`, not `request().path()`. The latter is the raw path: a call to `//tenant-c/data` does not match, so the default tenant checks the token, and its users can read the data of `tenant-c`.
+Compare the normalized path without matrix parameters, as in the example. Quarkus REST uses this path to find the endpoint. With `request().path()`, a call to `//tenant-c/data` does not match, and with `normalizedPath()` alone, `/tenant-c;x/data` does not. The default tenant then checks the token, and its users can read the data of `tenant-c`. Avoid `endsWith`, because a trailing slash gets past it. For tenants in `application.properties`, use `tenant-paths` instead, which handles all of this.
 
 Use `TenantResolver.resolve(RoutingContext)` returning a tenant id when only the id is dynamic. Annotate a resource class or method with `@io.quarkus.oidc.Tenant("hr")` to select a static tenant for that endpoint; proactive authentication must be disabled.
 

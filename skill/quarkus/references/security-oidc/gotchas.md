@@ -58,7 +58,7 @@ Common OIDC pitfalls, symptoms, and fixes.
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
 | `/items/hr` gets `401`, or accepts tokens of the tenant `hr` | Any path segment that equals a tenant ID selects that tenant, even when it has its own `tenant-paths` | Set `quarkus.oidc.tenant-paths=/*` for the default tenant. More specific paths of other tenants still win |
-| A token of the default tenant opens a path of another tenant, for example with `//tenant-c/data` | Your `TenantConfigResolver` or `TenantResolver` checks `request().path()`, which is not normalized | Check `context.normalizedPath()` |
+| A token of the default tenant opens a path of another tenant, for example with `//tenant-c/data` or `/tenant-c;x/data` | Your `TenantConfigResolver` or `TenantResolver` compares the raw `request().path()`, or `normalizedPath()` with its matrix parameters | Use `tenant-paths`, or compare the path as shown in [api.md](./api.md#resolve-tenants-dynamically) |
 | `@Tenant` on an endpoint has no effect, and the default tenant checks the token | Proactive authentication is on by default. It runs before Quarkus knows the endpoint | Set `quarkus.http.auth.proactive=false` (build time) |
 | Build fails with `annotation is only supported when proactive authentication is disabled` | An endpoint has `@AuthenticationContext` | Set `quarkus.http.auth.proactive=false` (build time) |
 | `401` for a path with an encoded semicolon (`%3B`) or a doubly encoded character (`%2574`) in the part that selects the tenant | Quarkus rejects a path that leads to different tenants when it is decoded once and completely | Nothing for normal clients. Plain matrix parameters (`/api/hr;v=1`) and encoded characters work |
