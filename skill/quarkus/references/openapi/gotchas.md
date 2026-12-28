@@ -8,7 +8,7 @@ Common OpenAPI and Swagger UI pitfalls, symptoms, and fixes.
 |---------|--------------|-----|
 | Swagger UI works in dev but is missing in production | `quarkus.swagger-ui.always-include` defaults to `false` | Set `quarkus.swagger-ui.always-include=true` before building and secure access intentionally |
 | OpenAPI or Swagger UI path is not where expected | Relative paths are resolved under Quarkus' non-application root | Use an absolute path starting with `/` when you need an exact public URL |
-| Setting `quarkus.swagger-ui.path=/` breaks the app | `/` is not a valid Swagger UI path | Use a dedicated sub-path such as `docs` or `/docs` |
+| Build fails with `quarkus.swagger-ui.path was set to "/", this is not allowed` | `/` is reserved, because the UI would block every other endpoint | Use a sub-path such as `docs`, served at `/q/docs/` |
 
 ## Generated vs static documents
 
@@ -22,6 +22,8 @@ Common OpenAPI and Swagger UI pitfalls, symptoms, and fixes.
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
 | Filter runs only once even though the document should be dynamic | Filter stage is `BUILD` or `RUNTIME_STARTUP` | Use `@OpenApiFilter(stages = OpenApiFilter.RunStage.RUNTIME_PER_REQUEST)` |
+| Filter without `stages` runs only at startup | `stages` defaults to the deprecated `RUN` stage | Set `stages` explicitly |
+| Build fails with "misconfigured documentNames value" | A `documentNames` entry names a document that is not configured | Configure the document, for example `quarkus.smallrye-openapi.order.scan-profiles=order`, or correct the name |
 | Packaged app ignores Swagger UI visibility changes | `quarkus.swagger-ui.always-include` is a build-time property | Rebuild the application after changing it |
 | Per-request filter logic is expensive | Dynamic filter runs on every schema request | Move work to `BUILD` or `RUNTIME_STARTUP` unless request-specific data is required |
 
@@ -39,4 +41,8 @@ Common OpenAPI and Swagger UI pitfalls, symptoms, and fixes.
 |---------|--------------|-----|
 | Generated client method names are unstable | Operation IDs are omitted or derived from renamed Java methods | Set explicit `@Operation(operationId = ...)` values or configure an operation ID strategy |
 | Secured endpoints look public in the contract | Security scheme metadata or requirements are missing | Define a `@SecurityScheme` or matching config and add `@SecurityRequirement` where needed |
-| Split documents still contain unused schemas | Schema cleanup is disabled | Set `mp.openapi.extensions.smallrye.remove-unused-schemas.enable=true` |
+| `@RolesAllowed` operation references a scheme missing from `components` | No security scheme is declared, so the automatic requirement uses the default name `SecurityScheme` | Declare a scheme with `quarkus.smallrye-openapi.security-scheme=jwt` (plus `security-scheme-name`), or with `@SecurityScheme` on a resource class |
+| `@SecurityScheme` on a plain class does not appear in `components` | The class is neither a JAX-RS resource nor the `Application` subclass, the only places the scanner reads it from | Put `@SecurityScheme` on a JAX-RS resource class or on the `Application` subclass |
+| A split document contains schemas of the other documents | Classes with `@Schema` go into every document, used or not | Set `mp.openapi.extensions.smallrye.remove-unused-schemas.enable=true` |
+| The document shows `200` for an endpoint that returns `201` | The document does not read `@ResponseStatus` | Add `@APIResponse(responseCode = "201", ...)` |
+| A response has no schema in the document | `@Content` has no `mediaType`, and the endpoint has no `@Produces` | Set `mediaType` in `@Content`, or add `@Produces` |

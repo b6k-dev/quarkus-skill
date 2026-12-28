@@ -6,14 +6,15 @@ Use this file for high-value Qute settings, validation behavior, and render-time
 
 | Property                                         | Default                               | Use when                                                           |
 |--------------------------------------------------|---------------------------------------|--------------------------------------------------------------------|
-| `quarkus.qute.suffixes`                          | `qute.html,qute.txt,html,txt`         | Template lookup should allow custom suffixes                       |
-| `quarkus.qute.content-types.*`                   | URLConnection-based mapping           | Variant/content type detection needs extra suffix mappings         |
-| `quarkus.qute.type-check-excludes`               | -                                     | Specific properties or methods must be skipped during validation   |
-| `quarkus.qute.template-path-exclude`             | hidden files excluded                 | Some template paths should be ignored entirely                     |
-| `quarkus.qute.iteration-metadata-prefix`         | `<alias_>`                            | Loop metadata prefix should change                                 |
-| `quarkus.qute.escape-content-types`              | HTML/XML set                          | Auto-escaping should apply to more or fewer content types          |
-| `quarkus.qute.default-charset`                   | `UTF-8`                               | Template files use a different default charset                     |
-| `quarkus.qute.duplicit-templates-strategy`       | `prioritize`                          | Duplicate template path handling must fail fast                    |
+| `quarkus.qute.suffixes`                          | `qute.html,qute.txt,html,txt`         | Template lookup should allow custom suffixes (build time)          |
+| `quarkus.qute.content-types."<file-suffix>"`     | URLConnection-based mapping           | Variant/content type detection needs extra suffix mappings (build time) |
+| `quarkus.qute.type-check-excludes`               | -                                     | Specific properties or methods must be skipped during validation (build time) |
+| `quarkus.qute.template-path-exclude`             | hidden files excluded                 | Some template paths should be ignored entirely (build time)        |
+| `quarkus.qute.iteration-metadata-prefix`         | `<alias_>`                            | Loop metadata prefix should change (build time)                    |
+| `quarkus.qute.escape-content-types`              | HTML/XML set                          | Auto-escaping should apply to more or fewer content types (build time) |
+| `quarkus.qute.alt-expr-syntax`                   | `false`                               | Output expressions should use `{=foo.name}` instead of `{foo.name}` (build time) |
+| `quarkus.qute.default-charset`                   | `UTF-8`                               | Template files use a different default charset (build time)        |
+| `quarkus.qute.duplicit-templates-strategy`       | `prioritize`                          | Duplicate template path handling must fail fast (build time)       |
 | `quarkus.qute.dev-mode.no-restart-templates`     | -                                     | Some templates should hot-reload without app restart               |
 | `quarkus.qute.test-mode.record-rendered-results` | `true`                                | Test render recording should be disabled                           |
 | `quarkus.qute.debug.enabled`                     | `true`                                | Experimental Qute debug mode should be turned off                  |
@@ -22,23 +23,19 @@ Use this file for high-value Qute settings, validation behavior, and render-time
 | `quarkus.qute.strict-rendering`                  | `true`                                | Missing values should fail fast or be tolerated                    |
 | `quarkus.qute.timeout`                           | `10000`                               | Global render timeout must change                                  |
 | `quarkus.qute.use-async-timeout`                 | `true`                                | Async rendering timeout behavior must change                       |
+| `quarkus.default-locale`                         | JVM default locale                    | Default bundle locale for `@MessageBundle` and template rendering. Native executables default to `en-US` on GraalVM for JDK 24 and later (build time) |
+| `quarkus.rest.qute.template-instance-non-blocking-type` | `false`                       | Deprecated. `true` runs every `TemplateInstance` resource method on the event loop (build time). Keep `false` |
 
 ## Strict vs non-strict rendering
 
-Fail on unresolved expressions:
-
-```properties
-quarkus.qute.strict-rendering=true
-```
-
-Allow unresolved expressions and control output:
+By default, an unresolved expression fails the rendering. Allow unresolved expressions and control the output:
 
 ```properties
 quarkus.qute.strict-rendering=false
 quarkus.qute.property-not-found-strategy=noop
 ```
 
-`property-not-found-strategy` is ignored when strict rendering is enabled.
+`property-not-found-strategy` accepts `default` (writes `NOT_FOUND`), `noop`, `throw-exception`, and `output-original`. It is ignored while strict rendering is enabled.
 
 ## Template lookup and content types
 
@@ -56,7 +53,7 @@ Useful when one logical template ID should resolve to custom file variants.
 Skip noisy members during type checks:
 
 ```properties
-quarkus.qute.type-check-excludes=org.acme.LegacyDto.*,*.class
+quarkus.qute.type-check-excludes=org.acme.LegacyDto.*,*.age
 ```
 
 Ignore generated or hidden templates completely:
@@ -91,6 +88,14 @@ Extend auto-escaping to JSON templates:
 quarkus.qute.escape-content-types=text/html,text/xml,application/xml,application/xhtml+xml,application/json
 ```
 
+## Localization
+
+Bundle locale for `@MessageBundle` interfaces without a `@Localized` value:
+
+```properties
+quarkus.default-locale=de-DE
+```
+
 ## Dev mode and test mode
 
 Hot-reload selected templates without full restart:
@@ -111,7 +116,8 @@ Increase the render timeout for async or slow data resolution:
 
 ```properties
 quarkus.qute.timeout=30000
-quarkus.qute.use-async-timeout=true
 ```
 
 Prefer fixing slow or never-completing `Uni`/`CompletionStage` inputs before raising this value.
+
+To change the timeout for one render, set `TemplateInstance.TIMEOUT` as shown in [api.md](./api.md#per-render-attributes).

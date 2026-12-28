@@ -36,3 +36,4 @@ Quarkus OpenAPI support is provided by the `quarkus-smallrye-openapi` extension.
 ## See Also
 
 - [Web REST Reference](../web-rest/README.md) - REST endpoint design, payload handling, and HTTP behavior
+- [Security Core Reference](../security-core/README.md) - `@RolesAllowed` and the security mechanisms behind the generated security requirements

@@ -9,7 +9,7 @@ Qute is Quarkus' templating engine with build-time validation, live reload integ
 - Templates live under `src/main/resources/templates`.
 - Quarkus can inject `Template`, render `TemplateInstance`, and validate type-safe templates at build time.
 - Qute works for HTML pages, plain text, emails, reports, fragments, and localized message bundles.
-- REST integration is provided by `quarkus-rest-qute`; zero-controller HTTP serving is available via `quarkus-qute-web`.
+- REST integration is provided by `quarkus-rest-qute`; zero-controller HTTP serving is available via `quarkus-qute-web`, a Quarkiverse extension.
 
 ## General guidelines
 
@@ -36,4 +36,6 @@ Qute is Quarkus' templating engine with build-time validation, live reload integ
 ## See Also
 
 - [Web REST Reference](../web-rest/README.md) - HTTP endpoint design and request/response handling
+- [Web HTTP Reference](../web-http/README.md) - Static assets, web bundling, and the HTTP server layer
+- [Mailer Reference](../mailer/README.md) - Sending the mail that Qute renders
 - [Configuration Reference](../configuration/README.md) - Quarkus config fundamentals beyond Qute-specific settings

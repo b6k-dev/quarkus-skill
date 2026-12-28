@@ -20,7 +20,7 @@ Verify by starting dev mode and opening `/q/openapi` or `/q/swagger-ui`.
 
 When to use:
 
-- Titles, versions, or contact details vary by environment.
+- Titles, versions, or contact details should come from config instead of annotations.
 
 Example:
 
@@ -34,7 +34,7 @@ quarkus.smallrye-openapi.info-contact-email=support@example.com
 quarkus.smallrye-openapi.info-license-name=Apache-2.0
 ```
 
-Prefer this over hardcoding metadata annotations when deployments need different labels.
+These values are build time: the document is generated during the build. Use `%<profile>.` keys for per-profile labels. A label that differs per deployment needs a build per environment.
 
 ## Pattern: Make generated contracts client-friendly
 
@@ -45,7 +45,14 @@ When to use:
 Example:
 
 ```java
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import org.eclipse.microprofile.openapi.annotations.Operation;
+import org.eclipse.microprofile.openapi.annotations.responses.APIResponse;
+import org.jboss.resteasy.reactive.RestPath;
+
 @GET
+@Path("/{id}")
 @Operation(summary = "Get product by id", operationId = "getProductById")
 @APIResponse(responseCode = "200", description = "Product returned")
 @APIResponse(responseCode = "404", description = "Product not found")
@@ -54,7 +61,7 @@ public Product byId(@RestPath String id) {
 }
 ```
 
-Also consider `quarkus.smallrye-openapi.operation-id-strategy` when explicit IDs are not practical.
+Also consider `quarkus.smallrye-openapi.operation-id-strategy=class-method` when explicit IDs are not practical. It generates `<ClassName>_<method>` (for example `ProductResource_list`), and an explicit `operationId` still wins.
 
 ## Pattern: Serve a static contract instead of generated output
 
@@ -81,7 +88,7 @@ paths:
 mp.openapi.scan.disable=true
 ```
 
-Put the file at `src/main/resources/META-INF/openapi.yml`.
+Put the file at `src/main/resources/META-INF/openapi.yml`. With `mp.openapi.scan.disable=true`, `/q/openapi` serves only the static paths.
 
 If a checked-in `META-INF/openapi.*` file should be ignored for one document, use `quarkus.smallrye-openapi.<document-name>.ignore-static-document=true`.
 
@@ -98,7 +105,7 @@ quarkus.smallrye-openapi.path=/swagger
 quarkus.swagger-ui.path=docs
 ```
 
-Paths starting with `/` are absolute instead of being resolved under the non-application root.
+A leading `/` makes the path absolute: `quarkus.smallrye-openapi.path=/swagger` serves `/swagger`. Without it, paths are resolved under the non-application root, so `quarkus.swagger-ui.path=docs` serves `/q/docs`.
 
 ## Pattern: Merge static fragments with generated endpoints
 
@@ -123,32 +130,42 @@ When to use:
 Example:
 
 ```java
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import java.util.List;
 import org.eclipse.microprofile.openapi.annotations.extensions.Extension;
 
-@GET
-@Path("/users")
-@Extension(name = "x-smallrye-profile-user", value = "")
-public List<UserDto> listUsers() {
-    return service.listUsers();
-}
+@Path("/")
+public class BackOfficeResource {
+    private final BackOfficeService service;
 
-@GET
-@Path("/orders")
-@Extension(name = "x-smallrye-profile-order", value = "")
-public List<OrderDto> listOrders() {
-    return service.listOrders();
+    BackOfficeResource(BackOfficeService service) {
+        this.service = service;
+    }
+
+    @GET
+    @Path("/users")
+    @Extension(name = "x-smallrye-profile-user", value = "")
+    public List<UserDto> listUsers() {
+        return service.listUsers();
+    }
+
+    @GET
+    @Path("/orders")
+    @Extension(name = "x-smallrye-profile-order", value = "")
+    public List<OrderDto> listOrders() {
+        return service.listOrders();
+    }
 }
 ```
 
 ```properties
 quarkus.smallrye-openapi.user.scan-profiles=user
 quarkus.smallrye-openapi.order.scan-profiles=order
-quarkus.smallrye-openapi.user.path=/openapi-user
-quarkus.smallrye-openapi.order.path=/openapi-order
 mp.openapi.extensions.smallrye.remove-unused-schemas.enable=true
 ```
 
-If all documents should advertise the same server list, use `mp.openapi.servers`; if only one named document differs, use `quarkus.smallrye-openapi.<document-name>.servers`.
+The documents are served at `/q/openapi-user` and `/q/openapi-order`. If all documents should advertise the same server list, use `mp.openapi.servers`; if only one named document differs, use `quarkus.smallrye-openapi.<document-name>.servers`.
 
 ## Pattern: Show multiple documents in Swagger UI
 
@@ -168,25 +185,34 @@ quarkus.swagger-ui.try-it-out-enabled=true
 quarkus.swagger-ui.persist-authorization=true
 ```
 
+`always-include=true` packages the UI into production builds too. Leave it out when the UI must stay dev-only.
+
 ## Pattern: Enrich the schema with a filter
 
 When to use:
 
-- Generated output needs consistent post-processing that would be noisy in annotations.
+- Every operation needs the same addition, which would be noisy in annotations.
 
-Example:
+Example, a `500` response on every operation:
 
 ```java
+import io.quarkus.smallrye.openapi.OpenApiFilter;
+import org.eclipse.microprofile.openapi.OASFactory;
+import org.eclipse.microprofile.openapi.OASFilter;
+import org.eclipse.microprofile.openapi.models.Operation;
+
 @OpenApiFilter(stages = OpenApiFilter.RunStage.BUILD)
-public class ContractFilter implements OASFilter {
+public class ServerErrorFilter implements OASFilter {
     @Override
-    public void filterOpenAPI(OpenAPI openAPI) {
-        openAPI.getInfo().setDescription("Generated contract for platform consumers");
+    public Operation filterOperation(Operation operation) {
+        operation.getResponses().addAPIResponse("500",
+                OASFactory.createAPIResponse().description("Unexpected error"));
+        return operation;
     }
 }
 ```
 
-Prefer `BUILD` or `RUNTIME_STARTUP`; use `RUNTIME_PER_REQUEST` only for truly dynamic contracts.
+Without `documentNames`, this filter runs for every document. Prefer `BUILD` or `RUNTIME_STARTUP`; use `RUNTIME_PER_REQUEST` only for truly dynamic contracts.
 
 ## Pattern: Keep a generated artifact for CI or client generation
 
@@ -201,7 +227,7 @@ quarkus.smallrye-openapi.store-schema-directory=target/generated-openapi
 quarkus.smallrye-openapi.store-schema-file-name=inventory
 ```
 
-This writes files such as `inventory.yaml` and `inventory.json` during the build.
+This writes files such as `inventory.yaml` and `inventory.json` during `test` and `package`, not during `compile`. Use them in CI to check the contract against a baseline or as input to a client generator.
 
 ## Pattern: Configure security metadata from properties
 
@@ -215,8 +241,8 @@ Example:
 quarkus.smallrye-openapi.security-scheme=jwt
 quarkus.smallrye-openapi.security-scheme-name=bearerAuth
 quarkus.smallrye-openapi.security-scheme-description=JWT bearer authentication
-quarkus.smallrye-openapi.auto-add-security=true
-quarkus.smallrye-openapi.auto-add-security-requirement=true
 ```
+
+`@RolesAllowed` operations then reference `bearerAuth`. Without a declared scheme, they reference the default name `SecurityScheme`, which is not in `components`.
 
 For API key auth, also set `quarkus.smallrye-openapi.api-key-parameter-in` and `quarkus.smallrye-openapi.api-key-parameter-name`.
