@@ -2,7 +2,24 @@
 
 Quarkus platform reference docs and installable skill for AI coding assistants, including OpenCode, Codex, Cursor, Claude Code, Gemini CLI, and GitHub Copilot.
 
-Use this repository to get concise, example-first guidance for building and troubleshooting Quarkus applications: CDI and dependency injection, configuration, tooling workflows, and architecture decisions.
+Use this repository to get concise, example-first guidance for building and troubleshooting Quarkus applications. The references are verified against Quarkus 3.40 (LTS).
+
+## Coverage
+
+| Area | Topics |
+|------|--------|
+| Core | CDI and lifecycle, configuration, threading and Mutiny, scheduling, mail, command-line apps |
+| Web | REST, HTTP server, validation, WebSockets, GraphQL, OpenAPI, Qute templates |
+| Data | Datasources, Hibernate ORM, Panache, Quarkus Data, reactive SQL, migrations, search, MongoDB, Redis, caching |
+| Messaging and events | Kafka, AMQP, RabbitMQ, Pulsar, MQTT, CDI events, Vert.x event bus, Signals |
+| Service communication | REST and gRPC clients, fault tolerance |
+| Security | OIDC, token propagation, JWT, identity stores, passkeys, security tests |
+| Observability | Logging, health, metrics, tracing |
+| Build and deploy | CLI, Maven, Gradle, testing, Dev Services, jars, native image, containers, Kubernetes |
+
+[`skill/quarkus/SKILL.md`](skill/quarkus/SKILL.md) routes a task to the right reference module.
+
+Not covered: extension development, Kotlin, the Spring compatibility extensions, and serverless functions.
 
 ## Install
 
