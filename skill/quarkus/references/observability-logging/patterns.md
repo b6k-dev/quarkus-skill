@@ -2,7 +2,7 @@
 
 Use these patterns for repeatable Quarkus logging workflows.
 
-## Pattern: Raise One Category Without Flooding Everything
+## Pattern: Log One Category in More Detail
 
 When to use:
 
@@ -11,7 +11,6 @@ When to use:
 Example:
 
 ```properties
-quarkus.log.level=INFO
 quarkus.log.category."org.hibernate".level=DEBUG
 ```
 
@@ -50,18 +49,7 @@ When to use:
 
 Example:
 
-```java
-import io.quarkus.logging.Log;
-import org.jboss.logmanager.MDC;
-
-MDC.put("request.id", requestId);
-MDC.put("tenant", tenantId);
-try {
-    Log.info("Request accepted");
-} finally {
-    MDC.clear();
-}
-```
+Call `MDC.put(...)` before the log call and `MDC.remove(...)` for the same keys in a `finally` block. The Java code is in [api.md](./api.md#mdc-for-request-correlation).
 
 ```properties
 quarkus.log.console.format=%d{HH:mm:ss} %-5p request.id=%X{request.id} tenant=%X{tenant} [%c{2.}] %s%n
@@ -88,7 +76,6 @@ Example:
 %dev.quarkus.log.console.json.enabled=false
 %test.quarkus.log.console.json.enabled=false
 
-%prod.quarkus.log.console.json.enabled=true
 %prod.quarkus.log.console.json.log-format=ecs
 %prod.quarkus.log.console.json.additional-field."service".value=orders
 ```
@@ -99,14 +86,13 @@ When to use:
 
 - A log pipeline such as Logstash expects structured JSON over TCP.
 
-Example:
+Example, with the `quarkus-logging-json` extension:
 
 ```properties
 quarkus.log.console.json.enabled=false
 
-quarkus.log.socket.enabled=true
-quarkus.log.socket.endpoint=localhost:4560
-quarkus.log.socket.json.enabled=true
+%prod.quarkus.log.socket.enabled=true
+%prod.quarkus.log.socket.endpoint=logstash.internal:4560
 quarkus.log.socket.json.log-format=ecs
 quarkus.log.socket.json.exception-output-type=formatted
 ```
@@ -122,11 +108,10 @@ When to use:
 Example:
 
 ```properties
-quarkus.log.syslog.enabled=true
-quarkus.log.syslog.endpoint=localhost:5140
+%prod.quarkus.log.syslog.enabled=true
+%prod.quarkus.log.syslog.endpoint=syslog.internal:514
 quarkus.log.syslog.protocol=udp
 quarkus.log.syslog.app-name=orders
-quarkus.log.syslog.hostname=orders-prod-1
 ```
 
 Prefer syslog over deprecated GELF setups when the receiver supports it.
@@ -163,7 +148,7 @@ Example:
 ```properties
 quarkus.application.name=orders
 quarkus.otel.logs.enabled=true
-quarkus.otel.exporter.otlp.logs.endpoint=http://localhost:4317
+%prod.quarkus.otel.exporter.otlp.logs.endpoint=http://otel-collector:4317
 quarkus.otel.logs.level=ERROR
 ```
 

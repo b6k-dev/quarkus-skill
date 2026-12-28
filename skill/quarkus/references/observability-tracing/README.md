@@ -10,6 +10,7 @@ Quarkus tracing is powered by the `quarkus-opentelemetry` extension and is enabl
 - OTLP export is the Quarkus-native default, using gRPC to `http://localhost:4317` unless configured otherwise.
 - W3C `tracecontext` and `baggage` propagation are enabled by default.
 - Metrics and logs are out of scope here except where they affect trace export or log correlation.
+- Local visualization with the Grafana LGTM Dev Service is covered in `observability`.
 
 ## General guidelines
 
@@ -36,5 +37,8 @@ Quarkus tracing is powered by the `quarkus-opentelemetry` extension and is enabl
 ## See Also
 
 - [../web-rest/README.md](../web-rest/README.md) - REST endpoint behavior that receives automatic server spans
+- [../service-communication-rest/README.md](../service-communication-rest/README.md) - REST Client calls that produce client spans
 - [../messaging/README.md](../messaging/README.md) - Cross-service message handling and context propagation patterns
 - [../security-core/README.md](../security-core/README.md) - Security identity behavior relevant to end-user span attributes and security events
+- [../observability/README.md](../observability/README.md) - Observability router and the local LGTM stack
+- [../observability-logging/README.md](../observability-logging/README.md) - Log correlation with trace and span IDs

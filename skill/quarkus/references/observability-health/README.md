@@ -38,3 +38,5 @@ Quarkus health support is provided by the `quarkus-smallrye-health` extension.
 ## See Also
 
 - [Configuration Reference](../configuration/README.md) - Quarkus configuration patterns, profiles, and property placement
+- [../observability/README.md](../observability/README.md) - Observability router and the shared management-interface guidance
+- [../kubernetes/README.md](../kubernetes/README.md) - The Kubernetes extension generates probes from this extension

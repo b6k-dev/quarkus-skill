@@ -8,7 +8,7 @@ This module is an entrypoint, not a full implementation reference.
 
 - Start here when the question is "which observability module do I need?"
 - Use it to choose between logging, health, metrics, and tracing.
-- Use it for the small set of cross-cutting concerns shared across signals: management exposure, OTLP egress, and local LGTM Dev Services.
+- Use it for the small set of cross-cutting concerns shared across signals: management exposure, OTLP egress, local LGTM Dev Services, the info endpoint, and JFR.
 - Move into the leaf modules once the signal is clear.
 
 ## Quick Routing
@@ -19,7 +19,7 @@ This module is an entrypoint, not a full implementation reference.
 | liveness/readiness/startup probes, Health UI, or health groups | `observability-health` |
 | Micrometer, Prometheus, custom meters, or metrics export | `observability-metrics` |
 | OpenTelemetry tracing, propagation, sampling, or custom spans | `observability-tracing` |
-| choosing signals, management-port placement, or local LGTM setup | this module |
+| choosing signals, management-port placement, local LGTM setup, the info endpoint, or JFR | this module |
 
 ## Signal Selection Heuristic
 
@@ -32,7 +32,7 @@ This module is an entrypoint, not a full implementation reference.
 ## In This Reference
 
 - [routing.md](./routing.md) - task-to-module routing and extension starting points
-- [shared-concerns.md](./shared-concerns.md) - management interface, OTLP egress, and local LGTM guidance
+- [shared-concerns.md](./shared-concerns.md) - management interface, OTLP egress, local LGTM, info endpoint, and JFR guidance
 
 ## See Also
 

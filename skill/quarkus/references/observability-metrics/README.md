@@ -1,10 +1,10 @@
 # Observability Metrics Reference
 
-Use this module when the task is about Quarkus application metrics, Micrometer registries, Prometheus exposure, custom meters, binder tuning, metrics endpoint placement, or sending Micrometer metrics through OpenTelemetry.
+Use this module when the task is about Quarkus application metrics, Micrometer registries, Prometheus exposure, custom meters, binder tuning, or sending Micrometer metrics through OpenTelemetry. Management interface placement belongs to the observability router.
 
 ## Overview
 
-Quarkus metrics guidance should default to Micrometer.
+Micrometer is the default metrics API in Quarkus.
 
 - Use Micrometer for automatic HTTP, JVM, client, messaging, and extension metrics.
 - Use Micrometer APIs for custom counters, timers, gauges, and summaries.
@@ -37,3 +37,5 @@ Quarkus metrics guidance should default to Micrometer.
 ## See Also
 
 - [Configuration Reference](../configuration/README.md) - Quarkus config layering, profiles, and build-time vs runtime rules
+- [Observability](../observability/README.md) - router for signals, management interface placement, and shared concerns
+- [Observability Tracing](../observability-tracing/README.md) - traces; exemplars link metric samples to traces

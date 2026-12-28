@@ -27,6 +27,8 @@ Use this file to route an observability task to the right Quarkus reference modu
 | Migrate from OpenTracing | `observability-tracing` |
 | Decide whether to use the management interface | `shared-concerns.md` |
 | Bring up a disposable local collector plus dashboards | `shared-concerns.md` |
+| Expose build, git, Java, or OS metadata over HTTP | `shared-concerns.md` (info endpoint) |
+| Profile the JVM or record request-level events with JFR | `shared-concerns.md` (Java Flight Recorder) |
 
 ## Recommended extension starting points
 
@@ -38,3 +40,5 @@ Use this file to route an observability task to the right Quarkus reference modu
 | Health endpoints and probe APIs | `quarkus-smallrye-health` | Liveness, readiness, startup, groups |
 | Structured JSON logs | `quarkus-logging-json` | Use with console, file, syslog, or socket handlers |
 | Local all-in-one LGTM stack in dev/test | `quarkus-observability-devservices-lgtm` | Keep in `provided` scope |
+| Build, git, Java, and OS metadata over HTTP | `quarkus-info` | Endpoint at `/q/info` |
+| JDK Flight Recorder events and profiling | `quarkus-jfr` | REST start and end events are off by default; enable them in a `.jfc` file |

@@ -23,6 +23,28 @@ class BillingService {
 - Quarkus routes JBoss Logging through JBoss Log Manager.
 - Use parameterized logging to avoid unnecessary string building.
 
+## Injected logger names
+
+```java
+import io.quarkus.arc.log.LoggerName;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import org.jboss.logging.Logger;
+
+@ApplicationScoped
+class ReportService {
+    @Inject
+    Logger log; // logger named after ReportService
+
+    @Inject
+    @LoggerName("reports.audit")
+    Logger auditLog;
+}
+```
+
+- Injection works only in CDI beans.
+- `@LoggerName` sets the logger category. `@Inject` is optional on a field that has `@LoggerName`.
+
 ## `io.quarkus.logging.Log`
 
 ```java
@@ -37,6 +59,7 @@ class ImportJob {
 ```
 
 - Handy static facade for application code.
+- Use it only in application classes. Quarkus rewrites the calls at build time; extension code uses `org.jboss.logging.Logger.getLogger(String)`.
 - Prefer one style consistently in a codebase.
 
 ## MDC for request correlation
@@ -59,7 +82,8 @@ public class OrderResource {
             Log.info("Order request received");
             return "ok";
         } finally {
-            MDC.clear();
+            MDC.remove("request.id");
+            MDC.remove("tenant");
         }
     }
 }
@@ -69,21 +93,20 @@ public class OrderResource {
 quarkus.log.console.format=%d{HH:mm:ss} %-5p request.id=%X{request.id} tenant=%X{tenant} [%c{2.}] (%t) %s%n
 ```
 
-- Quarkus provides MDC propagation for reactive and async flows.
+- MDC values also reach code that runs after a `Uni` from a REST client, in `ManagedExecutor` tasks, and in `vertx.executeBlocking()`.
 - Use `%X{key}` for a single value or `%X` for the full MDC map.
+- Remove only your own keys. `MDC.clear()` also removes the `traceId` and `spanId` of the current request.
 
 ## Custom logging filter
 
 ```java
 import io.quarkus.logging.LoggingFilter;
-import jakarta.enterprise.context.ApplicationScoped;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.util.logging.Filter;
 import java.util.logging.LogRecord;
 
 @LoggingFilter(name = "health-filter")
-@ApplicationScoped
 public final class HealthFilter implements Filter {
     private final String suppressedPath;
 
@@ -103,17 +126,12 @@ logging.health.path=/q/health
 quarkus.log.console.filter=health-filter
 ```
 
+- The class must implement `java.util.logging.Filter`; otherwise the build fails.
+- `@LoggingFilter` makes the class a singleton bean, so constructor injection works as shown. Do not add `@ApplicationScoped`: the last log lines of a shutdown then fail with `WRITE_FAILURE`.
+
 ## Named handlers for category-specific output
 
-```properties
-quarkus.log.handler.file.audit.enabled=true
-quarkus.log.handler.file.audit.path=logs/audit.log
-quarkus.log.handler.file.audit.format=%d{yyyy-MM-dd HH:mm:ss} %-5p [%c] %s%e%n
-
-quarkus.log.category."com.acme.audit".level=INFO
-quarkus.log.category."com.acme.audit".handlers=audit
-quarkus.log.category."com.acme.audit".use-parent-handlers=false
-```
+Named handler and category settings are in [patterns.md](./patterns.md#pattern-send-one-category-to-a-dedicated-file).
 
 - Category config applies recursively to subcategories.
 - Set `use-parent-handlers=false` when you want isolation instead of duplication.
@@ -128,13 +146,37 @@ quarkus.log.category."com.acme.audit".use-parent-handlers=false
 ```
 
 ```properties
-quarkus.log.console.json.enabled=true
 quarkus.log.console.json.log-format=ecs
 quarkus.log.console.json.additional-field."service".value=orders
 ```
 
 - JSON formatting is handler-specific (`console`, `file`, `syslog`, `socket`).
 - When JSON formatting takes over a handler, the normal text `format` pattern is ignored for that handler.
+- With the extension present, console JSON is on in every profile. See [configuration.md](./configuration.md) for the per-profile switch.
+
+## Custom JSON fields
+
+```java
+import io.quarkus.logging.json.runtime.JsonFormatter.JsonLogGenerator;
+import io.quarkus.logging.json.runtime.JsonProvider;
+import jakarta.enterprise.context.ApplicationScoped;
+import org.jboss.logmanager.ExtLogRecord;
+
+@ApplicationScoped
+public class RequestIdJsonField implements JsonProvider {
+    @Override
+    public void writeTo(JsonLogGenerator generator, ExtLogRecord record) throws Exception {
+        String requestId = record.getMdc("requestId");
+        if (requestId != null) {
+            generator.add("requestId", requestId);
+        }
+    }
+}
+```
+
+- Called once per log record with the JSON handler's generator.
+- Read MDC with `getMdc(...)`. `ExtLogRecord` has no `getMDC`.
+- Keys listed in `excluded-keys` are still removed when a provider writes them.
 
 ## OpenTelemetry log export bridge
 
@@ -145,22 +187,13 @@ quarkus.log.console.json.additional-field."service".value=orders
 </dependency>
 ```
 
-```properties
-quarkus.otel.logs.enabled=true
-quarkus.otel.exporter.otlp.logs.endpoint=http://localhost:4317
-quarkus.otel.logs.level=ERROR
-```
-
 - `quarkus.otel.logs.enabled` is build-time.
 - `quarkus.otel.logs.handler.enabled` controls the runtime bridge from Quarkus logging into OTel log records.
+- Settings and an export example are in [configuration.md](./configuration.md) and [patterns.md](./patterns.md#pattern-export-logs-through-opentelemetry).
 
 ## Trace ID correlation in regular logs
 
-```properties
-quarkus.log.console.format=%d{HH:mm:ss} %-5p traceId=%X{traceId} spanId=%X{spanId} [%c{2.}] (%t) %s%e%n
-```
-
-- This works with Quarkus tracing/OpenTelemetry MDC enrichment.
+- `traceId` and `spanId` MDC keys come from Quarkus tracing. Add them to the text pattern as shown in [patterns.md](./patterns.md#pattern-correlate-logs-with-traces-without-switching-to-otel-logs).
 - Use this when you want correlation in ordinary logs without switching fully to OpenTelemetry log export.
 
 ## Other logging APIs

@@ -20,15 +20,15 @@ import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 
 @Path("/hello")
-class GreetingResource {
+public class GreetingResource {
     @GET
-    String hello() {
+    public String hello() {
         return "hello";
     }
 }
 ```
 
-Requests to supported HTTP endpoints are traced automatically; no tracing annotation is required.
+Requests to supported HTTP endpoints are traced automatically; no tracing annotation is required. The server span is named after the method and route, for example `GET /hello`.
 
 ## Create a span on a CDI method
 
@@ -38,27 +38,31 @@ import io.opentelemetry.instrumentation.annotations.WithSpan;
 import jakarta.enterprise.context.ApplicationScoped;
 
 @ApplicationScoped
-class CheckoutService {
+public class CheckoutService {
     @WithSpan("checkout.calculate")
-    void calculate(@SpanAttribute("cart.id") String cartId) {
+    public void calculate(@SpanAttribute("cart.id") String cartId) {
     }
 }
 ```
 
-Use `@WithSpan` on internal CDI methods, not on already-instrumented JAX-RS endpoints.
+Use `@WithSpan` on internal CDI methods, not on already-instrumented JAX-RS endpoints. Inside a request, the span is an INTERNAL child of the request span. A call from another method of the same bean also creates the span.
 
 ## Add attributes to the current span
 
 ```java
 import io.opentelemetry.instrumentation.annotations.AddingSpanAttributes;
 import io.opentelemetry.instrumentation.annotations.SpanAttribute;
+import jakarta.enterprise.context.ApplicationScoped;
 
-@AddingSpanAttributes
-void enrich(@SpanAttribute("tenant.id") String tenantId) {
+@ApplicationScoped
+public class TenantContext {
+    @AddingSpanAttributes
+    public void enrich(@SpanAttribute("tenant.id") String tenantId) {
+    }
 }
 ```
 
-This reuses the current span instead of creating a child span.
+This creates no span. The parameters are added to the span that is current when the method runs.
 
 ## Inject tracing primitives
 
@@ -66,9 +70,11 @@ This reuses the current span instead of creating a child span.
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.Tracer;
+import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
-class TraceSupport {
+@ApplicationScoped
+public class TraceSupport {
     @Inject
     OpenTelemetry openTelemetry;
 
@@ -93,7 +99,7 @@ import io.opentelemetry.context.Scope;
 import jakarta.enterprise.context.ApplicationScoped;
 
 @ApplicationScoped
-class PaymentService {
+public class PaymentService {
     private final Tracer tracer;
 
     PaymentService(Tracer tracer) {
@@ -116,7 +122,7 @@ class PaymentService {
 }
 ```
 
-Always end spans and make the span current around the work being measured.
+Always end spans and make the span current around the work being measured. A package-private constructor works with a single constructor.
 
 ## Manual propagation with custom carriers
 
@@ -124,11 +130,13 @@ Always end spans and make the span current around the work being measured.
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.propagation.TextMapSetter;
+import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.util.HashMap;
 import java.util.Map;
 
-class HeaderPropagation {
+@ApplicationScoped
+public class HeaderPropagation {
     private static final TextMapSetter<Map<String, String>> SETTER = Map::put;
 
     @Inject
@@ -143,7 +151,7 @@ class HeaderPropagation {
 }
 ```
 
-Use this only when the client or transport does not already propagate trace context.
+Use this only when the client or transport does not already propagate trace context. The receiver rebuilds the context with `extract` and a matching getter.
 
 ## Mutiny pipeline span
 
@@ -153,36 +161,41 @@ import static io.quarkus.opentelemetry.runtime.tracing.mutiny.MutinyTracingHelpe
 import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Context;
 import io.smallrye.mutiny.Uni;
+import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.util.Optional;
 
-class ReactiveWork {
+@ApplicationScoped
+public class ReactiveWork {
     @Inject
     Tracer tracer;
 
     Uni<String> traced() {
         Context context = Context.current();
         return Uni.createFrom().item("hello")
-                .transformToUni(item -> wrapWithSpan(tracer, Optional.of(context), "pipeline.step",
+                .chain(item -> wrapWithSpan(tracer, Optional.of(context), "pipeline.step",
                         Uni.createFrom().item(item + " world")));
     }
 }
 ```
 
+Capture `Context.current()` before the pipeline runs. Use `chain` (or `onItem().transformToUni(...)`) to return a `Uni`; `Uni` itself has no `transformToUni` method.
+
 ## Messaging propagation
 
 ```java
 import io.opentelemetry.context.Context;
-import io.quarkus.messaging.metadata.TracingMetadata;
+import io.smallrye.reactive.messaging.TracingMetadata;
 import org.eclipse.microprofile.reactive.messaging.Message;
+import org.eclipse.microprofile.reactive.messaging.Metadata;
 
 Message<String> outgoing(String payload) {
-    return Message.of(payload)
-            .withMetadata(TracingMetadata.withPrevious(Context.current()));
+    return Message.of(payload,
+            Metadata.of(TracingMetadata.withCurrent(Context.current())));
 }
 ```
 
-Use this when sending messages through Quarkus Messaging and you need downstream spans linked to the current trace.
+Quarkus Messaging already adds the current context to outgoing messages, so a plain `Emitter.send` inside a span keeps the trace. Set the metadata yourself only to pass a context captured earlier. The consumer span joins the producer's trace ID; `withPrevious` is for the incoming side.
 
 ## OpenTracing shim during migration
 
@@ -190,9 +203,11 @@ Use this when sending messages through Quarkus Messaging and you need downstream
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.opentracingshim.OpenTracingShim;
 import io.opentracing.Tracer;
+import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
-class LegacyBridge {
+@ApplicationScoped
+public class LegacyBridge {
     @Inject
     OpenTelemetry openTelemetry;
 
@@ -202,4 +217,4 @@ class LegacyBridge {
 }
 ```
 
-Prefer native OpenTelemetry APIs for new code.
+Requires `io.opentelemetry:opentelemetry-opentracing-shim` (see [patterns.md](./patterns.md)). Prefer native OpenTelemetry APIs for new code.

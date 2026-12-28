@@ -27,7 +27,9 @@ Example:
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import jakarta.enterprise.context.ApplicationScoped;
 
+@ApplicationScoped
 class CheckoutService {
     private final MeterRegistry registry;
 
@@ -63,18 +65,21 @@ Example:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tags;
+import jakarta.enterprise.context.ApplicationScoped;
 import java.util.concurrent.LinkedBlockingQueue;
 
+@ApplicationScoped
 class WorkQueue {
     private final LinkedBlockingQueue<String> queue = new LinkedBlockingQueue<>();
 
     WorkQueue(MeterRegistry registry) {
-        registry.gaugeCollectionSize("work.queue.size", queue);
+        registry.gaugeCollectionSize("work.queue.size", Tags.empty(), queue);
     }
 }
 ```
 
-Prefer a gauge only when the signal is naturally sampled instead of counted.
+The field keeps the strong reference that the gauge needs. An `@ApplicationScoped` bean is created on first use, so the gauge appears only then. Add `@io.quarkus.runtime.Startup` to the class to register it at startup.
 
 ## Pattern: Normalize HTTP URI tags and cap cardinality
 
@@ -93,18 +98,17 @@ quarkus.micrometer.binder.http-server.suppress4xx-errors=true
 
 Use the same approach for outbound calls with `quarkus.micrometer.binder.http-client.*`.
 
-## Pattern: Add common tags and selective histograms with `MeterFilter`
+## Pattern: Add common tags with `MeterFilter`
 
 When to use:
 
-- All metrics need an environment tag or one latency family needs histogram buckets.
+- All metrics need a deployment tag such as the environment.
 
 Example:
 
 ```java
 import io.micrometer.core.instrument.Tag;
 import io.micrometer.core.instrument.config.MeterFilter;
-import io.micrometer.core.instrument.distribution.DistributionStatisticConfig;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Singleton;
 import java.util.List;
@@ -116,29 +120,10 @@ class MetricsFilters {
     MeterFilter commonTags() {
         return MeterFilter.commonTags(List.of(Tag.of("env", "prod")));
     }
-
-    @Produces
-    @Singleton
-    MeterFilter checkoutHistogram() {
-        return new MeterFilter() {
-            @Override
-            public DistributionStatisticConfig configure(
-                    io.micrometer.core.instrument.Meter.Id id,
-                    DistributionStatisticConfig config) {
-                if (id.getName().equals("checkout.latency")) {
-                    return DistributionStatisticConfig.builder()
-                            .percentilesHistogram(true)
-                            .build()
-                            .merge(config);
-                }
-                return config;
-            }
-        };
-    }
 }
 ```
 
-Prefer common tags that describe deployment context, not request identity.
+Prefer common tags that describe deployment context, not request identity. For histogram buckets on one timer, see the `MeterFilter` and percentiles sections in [api.md](./api.md).
 
 ## Pattern: Add bounded request tags from HTTP context
 
@@ -149,15 +134,17 @@ When to use:
 Example:
 
 ```java
+import io.micrometer.core.instrument.Tags;
 import io.quarkus.micrometer.runtime.HttpServerMetricsTagsContributor;
-import io.vertx.ext.web.RoutingContext;
+import io.quarkus.micrometer.runtime.HttpServerMetricsTagsContributor.Context;
 import jakarta.inject.Singleton;
 
 @Singleton
 class ApiGroupTags implements HttpServerMetricsTagsContributor {
     @Override
-    public Iterable<io.micrometer.core.instrument.Tag> contribute(RoutingContext context) {
-        return java.util.List.of(io.micrometer.core.instrument.Tag.of("api_group", "public"));
+    public Tags contribute(Context context) {
+        String group = context.request().path().startsWith("/admin") ? "admin" : "public";
+        return Tags.of("api_group", group);
     }
 }
 ```
@@ -179,7 +166,7 @@ quarkus.micrometer.export.json.enabled=true
 quarkus.micrometer.export.json.path=metrics/json
 ```
 
-With default management host and port, this places metrics under the management interface instead of the main app interface.
+Prometheus then scrapes `http://<host>:9000/q/metrics/prometheus`. The main port no longer serves metrics.
 
 ## Pattern: Send Micrometer metrics through OpenTelemetry
 
@@ -196,12 +183,10 @@ quarkus extension add micrometer-opentelemetry
 Example:
 
 ```properties
-quarkus.micrometer.binder.http-server.enabled=true
-quarkus.micrometer.binder.jvm=true
-quarkus.otel.exporter.otlp.metrics.endpoint=http://otel-collector:4317
+%prod.quarkus.otel.exporter.otlp.metrics.endpoint=http://otel-collector:4317
 ```
 
-If you also enable direct OpenTelemetry metrics instrumentation, disable overlapping HTTP server and JVM metric instrumentations unless you explicitly want both models.
+The bridge already sets `quarkus.otel.instrument.http-server-metrics` and `quarkus.otel.instrument.jvm-metrics` to `false`. Set them back to `true` only if you explicitly want both models.
 
 ## Pattern: Use direct OpenTelemetry metrics intentionally
 
@@ -213,7 +198,7 @@ Example:
 
 ```properties
 quarkus.otel.metrics.enabled=true
-quarkus.otel.exporter.otlp.metrics.endpoint=http://otel-collector:4317
+%prod.quarkus.otel.exporter.otlp.metrics.endpoint=http://otel-collector:4317
 quarkus.otel.instrument.jvm-metrics=false
 quarkus.otel.instrument.http-server-metrics=false
 ```

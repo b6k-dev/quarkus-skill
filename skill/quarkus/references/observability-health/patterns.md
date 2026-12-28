@@ -1,6 +1,6 @@
 # Quarkus Health Usage Patterns
 
-Use these patterns for repeatable SmallRye Health and probe-design workflows.
+Use these patterns for repeatable SmallRye Health and probe-design workflows. For the check signatures, see [api.md](./api.md).
 
 ## Pattern: Add health endpoints to an existing app
 
@@ -16,49 +16,58 @@ quarkus extension add smallrye-health
 
 Verify with `/q/health`, `/q/health/live`, and `/q/health/ready`.
 
-## Pattern: Keep liveness process-only
+## Pattern: Restart when a background poller stops
 
 When to use:
 
-- The app depends on external systems that may fail independently of the JVM process.
+- A background job, such as a poller thread, can hang while the JVM keeps running. A restart repairs this.
 
 Example:
 
 ```java
+import java.time.Duration;
+import java.time.Instant;
+import jakarta.enterprise.context.ApplicationScoped;
+import org.eclipse.microprofile.health.HealthCheck;
+import org.eclipse.microprofile.health.HealthCheckResponse;
+import org.eclipse.microprofile.health.Liveness;
+
 @Liveness
 @ApplicationScoped
-public class EventLoopHealthCheck implements HealthCheck {
+public class PollerLivenessCheck implements HealthCheck {
+
+    private static final Duration MAX_SILENCE = Duration.ofMinutes(5);
+
+    private volatile Instant lastRun = Instant.now();
+
+    // The poller calls this after each successful run.
+    public void markRun() {
+        lastRun = Instant.now();
+    }
+
     @Override
     public HealthCheckResponse call() {
-        return HealthCheckResponse.up("event-loop");
+        boolean alive = Duration.between(lastRun, Instant.now()).compareTo(MAX_SILENCE) < 0;
+        return HealthCheckResponse.named("poller")
+                .status(alive)
+                .build();
     }
 }
 ```
 
-Do not call databases, brokers, or remote HTTP services from liveness unless failure should trigger a restart.
+The health annotations are CDI qualifiers. The poller must inject the check with the same annotation: `@Inject @Liveness PollerLivenessCheck check`. Without it, the build fails with an unsatisfied dependency.
 
-## Pattern: Put downstream dependencies in readiness
+Do not check databases or brokers in liveness. Restarting does not fix a dependency outage. Use readiness for that.
+
+## Pattern: Take an instance out of traffic when a dependency is down
 
 When to use:
 
 - Traffic should stop when a required dependency is unavailable.
 
-Example:
+Put a cheap check for the dependency in readiness. Report a stable reason code on failure. See [Readiness check](./api.md#readiness-check) for the code.
 
-```java
-@Readiness
-@ApplicationScoped
-public class DatabaseReadinessCheck implements HealthCheck {
-    @Override
-    public HealthCheckResponse call() {
-        return pool.isHealthy()
-                ? HealthCheckResponse.up("database")
-                : HealthCheckResponse.down("database");
-    }
-}
-```
-
-Prefer a cheap capability signal over a full query path.
+Do not return stack traces, exception messages, or credentials in the response.
 
 ## Pattern: Delay traffic during bootstrap with startup
 
@@ -66,51 +75,9 @@ When to use:
 
 - Application startup includes migrations, cache warmup, model loading, or other one-time initialization.
 
-Example:
+Add a `@Startup` check that reports UP when bootstrap finishes. See [Startup check](./api.md#startup-check).
 
-```java
-@Startup
-@ApplicationScoped
-public class WarmupStartupCheck implements HealthCheck {
-    @Override
-    public HealthCheckResponse call() {
-        return warmupState.ready()
-                ? HealthCheckResponse.up("warmup")
-                : HealthCheckResponse.down("warmup");
-    }
-}
-```
-
-Use startup to protect bootstrap only; readiness should still represent steady-state dependency health afterward.
-
-## Pattern: Return useful failure details without leaking internals
-
-When to use:
-
-- Operators need a fast hint about why readiness is DOWN.
-
-Example:
-
-```java
-@Readiness
-@ApplicationScoped
-public class BrokerReadinessCheck implements HealthCheck {
-    @Override
-    public HealthCheckResponse call() {
-        try {
-            broker.ping();
-            return HealthCheckResponse.up("broker");
-        } catch (Exception e) {
-            return HealthCheckResponse.named("broker")
-                    .down()
-                    .withData("reason", "unreachable")
-                    .build();
-        }
-    }
-}
-```
-
-Use stable reason codes instead of stack traces or credentials.
+Use startup to protect bootstrap only. Readiness should still represent steady-state dependency health afterward.
 
 ## Pattern: Split checks into operator-friendly groups
 
@@ -118,31 +85,9 @@ When to use:
 
 - Platform automation needs one dependency slice and humans need another.
 
-Example:
+Annotate the checks with `@HealthGroup` or `@HealthGroups`. See [Group a check](./api.md#group-a-check) and [Multiple groups for one check](./api.md#multiple-groups-for-one-check).
 
-```java
-import io.smallrye.health.api.HealthGroup;
-import io.smallrye.health.api.HealthGroups;
-
-@Readiness
-@HealthGroups({
-    @HealthGroup("core"),
-    @HealthGroup("dependencies")
-})
-@ApplicationScoped
-public class SearchClusterCheck implements HealthCheck {
-    @Override
-    public HealthCheckResponse call() {
-        return HealthCheckResponse.up("search");
-    }
-}
-```
-
-```properties
-quarkus.smallrye-health.group-path=group
-```
-
-This exposes grouped views such as `/q/health/group/core`.
+Each group appears under `/q/health/group/<group-name>`, for example `/q/health/group/core`.
 
 ## Pattern: Keep extension health checks and add custom coverage
 
@@ -150,13 +95,7 @@ When to use:
 
 - Built-in datasource or messaging checks cover only part of the readiness story.
 
-Example:
-
-```properties
-quarkus.smallrye-health.extensions.enabled=true
-```
-
-Add custom checks for app-level prerequisites such as schema version, remote API reachability, or cache priming instead of replacing extension checks blindly.
+Leave `quarkus.smallrye-health.extensions.enabled` at its default `true`. Add custom checks for app-level prerequisites such as schema version, remote API reachability, or cache priming instead of replacing extension checks blindly. If one extension check is noisy, disable only that check (see `configuration.md`).
 
 ## Pattern: Package Health UI in production intentionally
 
@@ -183,13 +122,11 @@ Example:
 
 ```properties
 quarkus.management.enabled=true
-quarkus.management.host=127.0.0.1
-quarkus.management.port=9000
-quarkus.management.root-path=/q
-quarkus.smallrye-health.management.enabled=true
 ```
 
-With default health paths, readiness moves to `http://127.0.0.1:9000/q/health/ready`.
+Rebuild after changing `quarkus.management.enabled`. Health endpoints then move to `quarkus.management.port` (default `9000`). In tests they use `quarkus.management.test-port` (default `9001`).
+
+See `configuration.md` for the host and port settings.
 
 ## Pattern: Keep health on the app server even when management is enabled
 

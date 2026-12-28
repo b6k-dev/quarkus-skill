@@ -10,7 +10,6 @@ Quarkus logging is built on JBoss Log Manager and routes supported logging APIs 
 - Attach console, file, syslog, socket, and named handlers as needed.
 - Use `quarkus-logging-json` for structured JSON output when downstream tooling expects machine-readable logs.
 - Add MDC fields for request or tenant context, and correlate with OpenTelemetry trace IDs when tracing is enabled.
-- Treat OpenTelemetry log export as one option, not the default path for all logging setups.
 
 ## General guidelines
 
@@ -37,3 +36,6 @@ Quarkus logging is built on JBoss Log Manager and routes supported logging APIs 
 ## See Also
 
 - [../configuration/README.md](../configuration/README.md) - Quarkus config source precedence, profiles, and runtime override behavior
+- [../observability/README.md](../observability/README.md) - Observability router and the shared OTLP exporter settings
+- [../observability-tracing/README.md](../observability-tracing/README.md) - Trace and span export, which provides the `traceId` and `spanId` MDC keys
+- [../web-http/README.md](../web-http/README.md) - HTTP access log, which is separate from application logs
