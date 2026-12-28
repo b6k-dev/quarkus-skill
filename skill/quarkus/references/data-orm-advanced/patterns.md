@@ -12,6 +12,8 @@ When to use:
 ```properties
 quarkus.datasource."users".db-kind=postgresql
 quarkus.datasource."inventory".db-kind=postgresql
+%prod.quarkus.datasource."users".jdbc.url=jdbc:postgresql://db.internal:5432/users
+%prod.quarkus.datasource."inventory".jdbc.url=jdbc:postgresql://db.internal:5432/inventory
 
 quarkus.hibernate-orm."users".datasource=users
 quarkus.hibernate-orm."users".packages=org.acme.users,org.acme.shared
@@ -21,11 +23,23 @@ quarkus.hibernate-orm."inventory".packages=org.acme.inventory
 ```
 
 ```java
-@Inject @PersistenceUnit("users") EntityManager usersEm;
-@Inject @PersistenceUnit("inventory") EntityManager inventoryEm;
+import io.quarkus.hibernate.orm.PersistenceUnit;
+import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
+
+@Inject
+@PersistenceUnit("users")
+EntityManager usersEm;
+
+@Inject
+@PersistenceUnit("inventory")
+EntityManager inventoryEm;
 ```
 
-Attach dependent types consistently: embeddables, mapped superclasses, and shared model packages must follow the same unit split.
+- Needs `quarkus-jdbc-postgresql` for both datasources.
+- To keep the default unit next to the named ones, set `quarkus.hibernate-orm.packages` too.
+- Attach dependent types consistently: embeddables, mapped superclasses, and shared model packages must follow the same unit split.
+- Transaction setup for each datasource is in [../data-datasources/README.md](../data-datasources/README.md).
 
 ## Pattern: Select one active persistence unit at runtime
 
@@ -34,13 +48,15 @@ When to use:
 - One artifact must target one of several predeclared backends.
 
 ```properties
-quarkus.hibernate-orm."pg".packages=org.acme.model.shared
+quarkus.datasource."pg".db-kind=postgresql
 quarkus.hibernate-orm."pg".datasource=pg
+quarkus.hibernate-orm."pg".packages=org.acme.model.shared
 quarkus.hibernate-orm."pg".active=false
 quarkus.datasource."pg".active=false
 
-quarkus.hibernate-orm."oracle".packages=org.acme.model.shared
+quarkus.datasource."oracle".db-kind=oracle
 quarkus.hibernate-orm."oracle".datasource=oracle
+quarkus.hibernate-orm."oracle".packages=org.acme.model.shared
 quarkus.hibernate-orm."oracle".active=false
 quarkus.datasource."oracle".active=false
 
@@ -48,39 +64,44 @@ quarkus.datasource."oracle".active=false
 %pg.quarkus.datasource."pg".active=true
 ```
 
-```java
-@Inject @Any InjectableInstance<SessionFactory> sessionFactories;
+Start with `-Dquarkus.profile=prod,pg` to pick the unit. Look up the active unit through `InjectableInstance`, as described in [api.md](./api.md#choosing-one-unit-at-runtime).
 
-SessionFactory get() {
-    return sessionFactories.getActive();
-}
-```
+Avoid static injection of `Session` or `EntityManager` for a unit that may start inactive. Static injection fails startup with `InactiveBeanException`.
 
-Avoid direct injection of `Session` or `SessionFactory` for units that may start inactive.
-
-## Pattern: Produce a default bean backed by the active named unit
+## Pattern: Produce a default session from the active named unit
 
 When to use:
 
 - Most code should inject one unqualified `Session`.
 
 ```java
+import io.quarkus.arc.InjectableInstance;
+import io.quarkus.hibernate.orm.PersistenceUnit;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Produces;
+import jakarta.inject.Inject;
+import org.hibernate.Session;
+
 @ApplicationScoped
-class SessionProducer {
+public class SessionProducer {
     @Inject @PersistenceUnit("pg") InjectableInstance<Session> pg;
     @Inject @PersistenceUnit("oracle") InjectableInstance<Session> oracle;
 
     @Produces
     @ApplicationScoped
     Session session() {
-        if (pg.getHandle().getBean().isActive()) return pg.get();
-        if (oracle.getHandle().getBean().isActive()) return oracle.get();
+        if (pg.getHandle().getBean().isActive()) {
+            return pg.get();
+        }
+        if (oracle.getHandle().getBean().isActive()) {
+            return oracle.get();
+        }
         throw new IllegalStateException("No active persistence unit");
     }
 }
 ```
 
-This centralizes backend selection in one CDI producer.
+Consumers inject `Session` directly. The producer is the only class that knows which unit is active.
 
 ## Pattern: Schema multitenancy with Flyway-managed schemas
 
@@ -89,23 +110,53 @@ When to use:
 - Tenants share one database and isolate by schema.
 
 ```properties
+app.tenants=base,mycompany
+
+quarkus.datasource.db-kind=postgresql
+%prod.quarkus.datasource.jdbc.url=jdbc:postgresql://db.internal:5432/app
+
 quarkus.hibernate-orm.multitenant=SCHEMA
 quarkus.hibernate-orm.schema-management.strategy=none
-quarkus.flyway.schemas=base,mycompany
+
 quarkus.flyway.locations=classpath:schema
-quarkus.flyway.migrate-at-start=true
 ```
 
+Hibernate does not create tenant schemas, and `quarkus.flyway.migrate-at-start` migrates only one schema. Run Flyway once per tenant at startup. Each run creates the schema if it is missing:
+
 ```java
-@RequestScoped
-@PersistenceUnitExtension
-class TenantFromPath implements TenantResolver {
-    @Override public String getDefaultTenantId() { return "base"; }
-    @Override public String resolveTenantId() { return "mycompany"; }
+import java.util.List;
+
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.flywaydb.core.Flyway;
+
+import io.quarkus.runtime.Startup;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+
+@ApplicationScoped
+public class TenantSchemaMigration {
+
+    @Inject
+    Flyway flyway;
+
+    @ConfigProperty(name = "app.tenants")
+    List<String> tenants;
+
+    @Startup
+    void migrate() {
+        for (String tenant : tenants) {
+            Flyway.configure()
+                    .configuration(flyway.getConfiguration())
+                    .schemas(tenant)
+                    .load()
+                    .migrate();
+        }
+    }
 }
 ```
 
-Do not rely on Hibernate schema generation here; provision every tenant schema through migrations.
+- Add `quarkus-flyway`, and put the migrations in `src/main/resources/schema`.
+- Write a `TenantResolver` that returns one of the values of `app.tenants`. See [api.md](./api.md#tenant-resolution).
 
 ## Pattern: Database multitenancy with named datasources
 
@@ -119,38 +170,106 @@ quarkus.hibernate-orm.datasource=base
 quarkus.hibernate-orm.schema-management.strategy=none
 
 quarkus.datasource.base.db-kind=postgresql
+%prod.quarkus.datasource.base.jdbc.url=jdbc:postgresql://db.internal:5432/base
+
 quarkus.datasource.mycompany.db-kind=postgresql
+%prod.quarkus.datasource.mycompany.jdbc.url=jdbc:postgresql://db.internal:5432/mycompany
+
+quarkus.flyway.base.locations=classpath:database/base
+quarkus.flyway.base.migrate-at-start=true
+quarkus.flyway.mycompany.locations=classpath:database/mycompany
+quarkus.flyway.mycompany.migrate-at-start=true
 ```
 
-```java
-@RequestScoped
-@PersistenceUnitExtension
-class TenantFromHeader implements TenantResolver {
-    @Override public String getDefaultTenantId() { return "base"; }
-    @Override public String resolveTenantId() { return "mycompany"; }
-}
-```
+- The tenant id returned by the resolver must match a datasource name such as `base` or `mycompany`. See [api.md](./api.md#tenant-resolution).
+- All datasources behind one unit must have the same database kind and version.
+- For tenant lists that change at runtime, implement `TenantConnectionResolver` instead. See [api.md](./api.md#programmatic-tenant-connections).
 
-Returned tenant ids must match datasource names such as `base` and `mycompany`.
-
-## Pattern: Programmatic tenant connection resolution
+## Pattern: Run a job for every tenant
 
 When to use:
 
-- Tenant JDBC details come from a registry or onboarding database.
+- A scheduled job, a message consumer, or a startup task works with tenant data. No user is signed in, so the resolver cannot find the tenant.
+
+Keep the tenant of the job in a request-scoped bean:
 
 ```java
-@ApplicationScoped
-@PersistenceUnitExtension
-class DynamicConnections implements TenantConnectionResolver {
-    @Override
-    public ConnectionProvider resolve(String tenantId) {
-        return buildProviderFromRegistry(tenantId);
+import jakarta.enterprise.context.RequestScoped;
+import java.util.Optional;
+
+@RequestScoped
+public class JobTenant {
+    private String id;
+
+    public void set(String id) {
+        this.id = id;
+    }
+
+    public Optional<String> id() {
+        return Optional.ofNullable(id);
     }
 }
 ```
 
-Choose this only when config-defined datasources are too static; Quarkus integrations around datasource-based tenants may need manual replacement.
+Let the resolver from [api.md](./api.md#tenant-resolution) ask this bean first:
+
+```java
+@Inject JobTenant jobTenant;
+
+@Override
+public String resolveTenantId() {
+    return jobTenant.id().orElseGet(this::tenantOfUser);
+}
+```
+
+Do the work for one tenant in one transaction, and call it for each tenant:
+
+```java
+import io.quarkus.logging.Log;
+import io.quarkus.scheduler.Scheduled;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.context.control.ActivateRequestContext;
+import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
+import jakarta.transaction.Transactional;
+import java.util.List;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+
+@ApplicationScoped
+public class TenantReport {
+    @Inject JobTenant jobTenant;
+    @Inject EntityManager em;
+
+    @ActivateRequestContext
+    @Transactional
+    public void createFor(String tenant) {
+        jobTenant.set(tenant);
+        long articles = em.createQuery("select count(a) from Article a", Long.class).getSingleResult();
+        Log.infof("%s has %d articles", tenant, articles);
+    }
+}
+
+@ApplicationScoped
+class TenantReportJob {
+    @Inject TenantReport report;
+    @ConfigProperty(name = "app.tenants") List<String> tenants;
+
+    @Scheduled(cron = "0 0 5 * * ?")
+    void run() {
+        for (String tenant : tenants) {
+            try {
+                report.createFor(tenant);
+            } catch (RuntimeException e) {
+                Log.errorf(e, "Report failed for tenant %s", tenant);
+            }
+        }
+    }
+}
+```
+
+- Set the tenant before the first query. Hibernate asks for it once, when the transaction opens its session.
+- Use one transaction per tenant. An open session keeps its tenant.
+- Pass only tenant ids from the configuration to `set`, never a value from a request.
 
 ## Pattern: Add SQL diagnostics with a statement inspector
 
@@ -158,17 +277,9 @@ When to use:
 
 - You need SQL tagging or tracing without touching repository code.
 
-```java
-@PersistenceUnitExtension("users")
-class TraceInspector implements StatementInspector {
-    @Override
-    public String inspect(String sql) {
-        return sql + " /* users-pu */";
-    }
-}
-```
+Register a `StatementInspector` with `@PersistenceUnitExtension("name")`. See [api.md](./api.md#statement-inspector).
 
-Use an interceptor instead when you need entity lifecycle hooks.
+Use an interceptor instead when you need entity lifecycle hooks. See [api.md](./api.md#interceptor).
 
 ## Pattern: Start offline and let migrations own schema setup
 
@@ -182,10 +293,13 @@ quarkus.hibernate-orm.schema-management.strategy=none
 ```
 
 - Run Flyway or another external migration tool before the app serves traffic.
-- Treat startup success as metadata boot, not live database validation.
-- Set explicit dialect/version-related options when auto-detection cannot run.
+- Offline startup does not connect to the database during boot. The schema must already exist when queries run.
+- Set dialect-specific options per unit when the dialect cannot be detected. See [configuration.md](./configuration.md).
 
 ## See Also
 
 - [../data-migrations/README.md](../data-migrations/README.md) - Migration ownership for schemas and tenant provisioning
+- [../data-datasources/README.md](../data-datasources/README.md) - Datasource and transaction setup for each unit
 - [../dependency-injection/README.md](../dependency-injection/README.md) - Producer and dynamic lookup techniques for active-unit routing
+- [../scheduling/README.md](../scheduling/README.md) - Scheduled methods that run the tenant jobs
+- [../data-search/patterns.md](../data-search/patterns.md#pattern-search-and-reindex-with-several-tenants) - Search index with several tenants

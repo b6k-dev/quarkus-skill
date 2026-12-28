@@ -1,56 +1,18 @@
 # Quarkus Data ORM Usage Patterns
 
-Use these patterns for repeatable plain Hibernate ORM workflows in Quarkus.
+Use these patterns for repeatable plain Hibernate ORM workflows in Quarkus. Runtime examples are in [api.md](./api.md); properties are in [configuration.md](./configuration.md).
 
-## Pattern: Basic CRUD service with `EntityManager`
+## Pattern: Transactional service behind a REST resource
 
 When to use:
 
-- You want straightforward JPA-style persistence without Panache.
+- A REST endpoint writes data and returns a view of it.
 
-Example:
+Approach:
 
-```java
-import java.util.List;
-
-import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.inject.Inject;
-import jakarta.persistence.EntityManager;
-import jakarta.transaction.Transactional;
-
-@ApplicationScoped
-public class FruitService {
-    @Inject
-    EntityManager em;
-
-    public List<Fruit> list() {
-        return em.createQuery("select f from Fruit f order by f.name", Fruit.class)
-            .getResultList();
-    }
-
-    public Fruit find(long id) {
-        return em.find(Fruit.class, id);
-    }
-
-    @Transactional
-    public Fruit create(String name) {
-        Fruit fruit = new Fruit();
-        fruit.name = name;
-        em.persist(fruit);
-        return fruit;
-    }
-
-    @Transactional
-    public void delete(long id) {
-        Fruit fruit = em.find(Fruit.class, id);
-        if (fruit != null) {
-            em.remove(fruit);
-        }
-    }
-}
-```
-
-Keep write methods transactional; simple reads can stay non-transactional unless consistency rules require otherwise.
+1. Put the write in a `@Transactional` method of an `@ApplicationScoped` service. See `FruitService` in [api.md](./api.md).
+2. Build the response inside that method (see `FruitView` in [api.md](./api.md)), so lazy collections are loaded before the transaction ends.
+3. Keep reads that need no consistency guarantees outside a transaction; they run in the request-scoped session.
 
 ## Pattern: Dev mode with `drop-and-create` plus `import.sql`
 
@@ -62,17 +24,9 @@ Configuration:
 
 ```properties
 %dev.quarkus.hibernate-orm.schema-management.strategy=drop-and-create
-%dev.quarkus.hibernate-orm.sql-load-script=import.sql
 ```
 
-`src/main/resources/import.sql`:
-
-```sql
-insert into Fruit(id, name) values (1, 'Apple');
-insert into Fruit(id, name) values (2, 'Pear');
-```
-
-This is the fastest feedback loop for local development demos, prototyping, and tests with controlled fixture data.
+Put the fixture statements in `src/main/resources/import.sql` (see [api.md](./api.md)). Dev Services already set `drop-and-create` when they manage the datasource, so this line is only needed when the dev datasource has an explicit URL.
 
 ## Pattern: Work against real data with `update` or `none`
 
@@ -87,22 +41,13 @@ Configuration:
 %dev-with-data.quarkus.hibernate-orm.sql-load-script=no-file
 ```
 
-Use `update` only as a development convenience. If you need full control over schema changes, switch to `none` and manage schema separately.
+Start dev mode with the profile:
 
-## Pattern: Production-safe baseline
-
-When to use:
-
-- The application should never mutate schema or load seed SQL on startup in production.
-
-Configuration:
-
-```properties
-%prod.quarkus.hibernate-orm.schema-management.strategy=none
-%prod.quarkus.hibernate-orm.sql-load-script=no-file
+```bash
+quarkus dev -Dquarkus.profile=dev-with-data
 ```
 
-This is the baseline to reach before deployment. Add `validate` selectively when startup schema verification is useful and the database is already managed elsewhere.
+Use `update` only as a development convenience. If you need full control over schema changes, use `none` and manage the schema separately.
 
 ## Pattern: Hand off schema management to Flyway
 
@@ -113,29 +58,39 @@ When to use:
 Approach:
 
 1. Use Hibernate ORM schema generation during early development.
-2. Generate or author an initial Flyway migration from the current schema.
-3. Switch the application baseline to `schema-management.strategy=none`.
+2. Generate or author an initial Flyway migration from the current schema. Keep the sequence as `INCREMENT BY 50`, as Hibernate creates it; otherwise inserts fail (see [gotchas.md](./gotchas.md#sequences)).
+3. Keep the schema strategy at `none` (the default outside Dev Services) so Hibernate does not change the schema.
 4. Let Flyway own future schema changes.
 
-Quarkus Dev UI can help bootstrap the first Flyway migration from the Hibernate-generated schema, but the generated script still needs review.
+The Dev UI can create the first Flyway migration from the Hibernate-generated schema. The generated script still needs review. See [../data-migrations/README.md](../data-migrations/README.md).
 
-## Pattern: Profile different persistence behaviors
+## Pattern: Bulk insert with batching
 
 When to use:
 
-- Teams need fast local rebuilds in one profile and production-like data in another.
+- A job inserts many rows in one transaction.
 
-Configuration:
+Approach:
 
-```properties
-%dev.quarkus.hibernate-orm.schema-management.strategy=drop-and-create
-%dev.quarkus.hibernate-orm.sql-load-script=import-dev.sql
+1. Set `quarkus.hibernate-orm.jdbc.statement-batch-size` (see [configuration.md](./configuration.md)). Without it, each insert is a separate statement.
+2. Call `persist` in a loop inside one `@Transactional` method. Ids come from the sequence in blocks, so no extra query runs per row.
+3. For many thousands of rows, call `em.flush()` and `em.clear()` every few hundred rows, or use a `StatelessSession` (see [api.md](./api.md#bulk-work-with-statelesssession)). Otherwise the session keeps every entity in memory until the commit.
 
-%dev-with-data.quarkus.hibernate-orm.schema-management.strategy=update
-%dev-with-data.quarkus.hibernate-orm.sql-load-script=no-file
+```java
+import java.util.List;
 
-%prod.quarkus.hibernate-orm.schema-management.strategy=none
-%prod.quarkus.hibernate-orm.sql-load-script=no-file
+import jakarta.transaction.Transactional;
+
+@Transactional
+public void importFruits(List<String> names) {
+    for (String name : names) {
+        Fruit fruit = new Fruit();
+        fruit.name = name;
+        em.persist(fruit);
+    }
+}
 ```
 
-This keeps the ORM model constant while changing environment behavior with profiles.
+## See Also
+
+- [../data-migrations/README.md](../data-migrations/README.md) - Flyway and Liquibase setup and scripts

@@ -33,13 +33,19 @@ This module covers plain Hibernate ORM with Quarkus configuration in `applicatio
 4. Common persistence mistakes and fixes -> `gotchas.md`
 
 ## In This Reference
-[api.md](./api.md) - Runtime ORM entry points and copy-ready examples
-[configuration.md](./configuration.md) - High-value Hibernate ORM properties in Quarkus
-[patterns.md](./patterns.md) - Repeatable CRUD, dev-mode, and production-safe setups
-[gotchas.md](./gotchas.md) - Common Hibernate ORM pitfalls in Quarkus
+
+- [api.md](./api.md) - Runtime ORM entry points and copy-ready examples
+- [configuration.md](./configuration.md) - High-value Hibernate ORM properties in Quarkus
+- [patterns.md](./patterns.md) - Repeatable CRUD, dev-mode, and production-safe setups
+- [gotchas.md](./gotchas.md) - Common Hibernate ORM pitfalls in Quarkus
 
 ## See Also
 
 - [../data-panache/README.md](../data-panache/README.md) - Simpler CRUD and query helpers on top of the same ORM foundation
 - [../data-migrations/README.md](../data-migrations/README.md) - Managed schema evolution once `drop-and-create` stops being enough
 - [../dependency-injection/README.md](../dependency-injection/README.md) - CDI injection and bean-boundary guidance for ORM services
+- [../data-datasources/README.md](../data-datasources/README.md) - Datasource, pool, and JTA transaction configuration behind the ORM layer
+- [../data-orm-advanced/README.md](../data-orm-advanced/README.md) - Multiple persistence units, multitenancy, caching, offline startup
+- [../validation/README.md](../validation/README.md) - Bean Validation constraints on entities
+- [../data-search/README.md](../data-search/README.md) - Full-text search over ORM entities with Hibernate Search
+- [../testing/README.md](../testing/README.md) - Rollback, test data, and mocks in persistence tests

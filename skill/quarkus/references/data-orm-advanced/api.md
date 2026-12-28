@@ -2,65 +2,88 @@
 
 Use this file for advanced Hibernate ORM entry points in Quarkus with short, copy-ready examples.
 
+## Dependencies
+
+```xml
+<dependency>
+    <groupId>io.quarkus</groupId>
+    <artifactId>quarkus-hibernate-orm</artifactId>
+</dependency>
+<dependency>
+    <groupId>io.quarkus</groupId>
+    <artifactId>quarkus-jdbc-postgresql</artifactId>
+</dependency>
+<dependency>
+    <groupId>io.quarkus</groupId>
+    <artifactId>quarkus-rest</artifactId>
+</dependency>
+```
+
+Add one JDBC extension per database kind. `quarkus-rest` provides the HTTP request that `CurrentVertxRequest` reads in the tenant examples. Panache is not required for the APIs below.
+
 ## `@PersistenceUnit` injection
 
 ```java
+import io.quarkus.hibernate.orm.PersistenceUnit;
+import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
+
 @Inject
-@io.quarkus.hibernate.orm.PersistenceUnit("users")
+@PersistenceUnit("users")
 EntityManager em;
 ```
 
-The same qualifier works for `Session`, `SessionFactory`, `EntityManagerFactory`, `CriteriaBuilder`, `Metamodel`, and cache entry points.
+- Use `io.quarkus.hibernate.orm.PersistenceUnit`. `jakarta.persistence.PersistenceUnit` is not the Quarkus qualifier.
+- Without the qualifier, injection targets the default persistence unit.
+- The same qualifier works for `EntityManager`, `Session`, `SessionFactory`, and `jakarta.persistence.Cache`.
+- `EntityManager` and `Session` are proxies. Writes need a transaction. Reads inside a request work without one while `quarkus.hibernate-orm.request-scoped.enabled` is `true` (the default).
 
-## Package attachment for named units
+## Attaching entities to a unit
 
-```properties
-quarkus.hibernate-orm."users".datasource=users
-quarkus.hibernate-orm."users".packages=org.acme.user,org.acme.shared
-```
-
-Alternative package-level attachment:
+Attach packages with the `packages` property (see [configuration.md](./configuration.md)), or with a package-level annotation in `package-info.java`:
 
 ```java
-@io.quarkus.hibernate.orm.PersistenceUnit("users")
+@PersistenceUnit("users")
 package org.acme.user;
+
+import io.quarkus.hibernate.orm.PersistenceUnit;
 ```
 
-Do not mix `packages` and package-level `@PersistenceUnit`.
+- The annotation applies to the package and its subpackages.
+- Use one attachment strategy. If any unit sets `packages`, the package-level annotations are ignored, and every named unit needs `packages` too. Otherwise the build fails with `Packages must be configured for persistence unit '...'`.
+- The default unit needs its own `packages` once a named unit exists. See [configuration.md](./configuration.md#named-persistence-units).
+- Panache entities can belong to one unit only.
 
-## Dynamic lookup for inactive units
+## Choosing one unit at runtime
+
+Inject an inactive unit by qualifier and check it before use:
 
 ```java
-@Inject
-@Any
-InjectableInstance<Session> sessions;
+import io.quarkus.arc.InjectableInstance;
+import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
+import io.quarkus.hibernate.orm.PersistenceUnit;
 
-Session activeSession() {
-    return sessions.getActive();
+@Inject
+@PersistenceUnit("archive")
+InjectableInstance<EntityManager> archive;
+
+EntityManager archiveEm() {
+    return archive.getActive();
 }
 ```
 
-Use this instead of static injection when `quarkus.hibernate-orm."name".active` may be `false`.
+- For an inactive unit, `isResolvable()` still returns `true`. `archive.getHandle().getBean().isActive()` returns `false`, and `getActive()` throws `UnsatisfiedResolutionException`.
+- `@Any InjectableInstance<Session>.getActive()` throws `AmbiguousResolutionException` when two matching units are active. Qualify the unit with `@PersistenceUnit("name")` instead.
+- Configuration that activates a unit is in [configuration.md](./configuration.md).
 
 ## `@PersistenceUnitExtension`
 
-Bind advanced Hibernate components to one persistence unit:
-
-```java
-@PersistenceUnitExtension
-class DefaultUnitExtension {
-}
-
-@PersistenceUnitExtension("users")
-class UsersUnitExtension {
-}
-```
-
-Supported Quarkus-registered extension bean types include:
+Annotate a CDI bean with `@PersistenceUnitExtension` to register it with the default unit, or with `@PersistenceUnitExtension("name")` for a named unit. Quarkus discovers these beans for these types:
 
 - `org.hibernate.Interceptor`
 - `org.hibernate.resource.jdbc.spi.StatementInspector`
-- `org.hibernate.type.format.FormatMapper`
+- `org.hibernate.type.format.FormatMapper` (with `@JsonFormat` or `@XmlFormat`)
 - `io.quarkus.hibernate.orm.runtime.tenant.TenantResolver`
 - `io.quarkus.hibernate.orm.runtime.tenant.TenantConnectionResolver`
 - `org.hibernate.boot.model.FunctionContributor`
@@ -69,47 +92,101 @@ Supported Quarkus-registered extension bean types include:
 ## Tenant resolution
 
 ```java
-@RequestScoped
+import io.quarkus.hibernate.orm.PersistenceUnitExtension;
+import io.quarkus.hibernate.orm.runtime.tenant.TenantResolver;
+import io.quarkus.security.ForbiddenException;
+import io.quarkus.security.identity.SecurityIdentity;
+import jakarta.enterprise.context.RequestScoped;
+import jakarta.inject.Inject;
+import java.util.List;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+
 @PersistenceUnitExtension
-class RequestTenantResolver implements TenantResolver {
+@RequestScoped
+public class TenantFromUser implements TenantResolver {
+    @Inject SecurityIdentity identity;
+
+    @ConfigProperty(name = "app.tenants") List<String> tenants;
+
     @Override
     public String getDefaultTenantId() {
-        return "base";
+        return tenants.get(0);
     }
 
     @Override
     public String resolveTenantId() {
-        return "acme";
+        return tenantOfUser();
+    }
+
+    private String tenantOfUser() {
+        return tenants.stream()
+                .filter(identity::hasRole)
+                .findFirst()
+                .orElseThrow(() -> new ForbiddenException("The user belongs to no tenant"));
     }
 }
 ```
 
-Use `CurrentVertxRequest` rather than directly injecting `RoutingContext` if resolution must also work outside HTTP request handling.
+- In this example the user has a role with the name of the tenant. A user without such a role and an anonymous caller get HTTP 403. With tokens, a claim can carry the tenant instead.
+- If a user can belong to several tenants, the request must name one, for example in a header. Check it with `identity.hasRole(tenant)`. Without the check, any caller can read the data of every tenant.
+- `CurrentVertxRequest.getCurrent()` gives access to the HTTP request, for example to its host name. It returns `null` when the resolver runs without a request, for example in a scheduled job, an async observer, or a test.
+- Code without a signed-in user, such as a scheduled job, needs another source for the tenant. See [patterns.md](./patterns.md#pattern-run-a-job-for-every-tenant).
+- `resolveTenantId()` must not return `null`. Hibernate rejects it with `IllegalStateException`.
+- `getDefaultTenantId()` must not return `null`.
+- `isRoot(String)` defaults to `false`. Override it to return `true` for a tenant id that can access all partitions.
+- Reject unknown tenants. With `SCHEMA`, an unknown schema name leads to a missing table and HTTP 500.
+- The tenant id is a datasource name for `DATABASE`, a schema name for `SCHEMA`, and a value of the `@TenantId` field for `DISCRIMINATOR`. Choose the default accordingly.
+- Use `@RequestScoped` so each request resolves its own tenant. On a plain thread with no request context, Quarkus does not call the resolver. Hibernate then throws `HibernateException` ("no tenant identifier specified"). Run such code inside an `@ActivateRequestContext` method.
+- The discriminator strategy uses this resolver with `@TenantId` fields. Configuration is in [configuration.md](./configuration.md).
 
 ## Programmatic tenant connections
 
+Implement `TenantConnectionResolver` and annotate it with `@PersistenceUnitExtension` to replace the default `DataSourceTenantConnectionResolver`:
+
+| Member | Contract |
+|--------|----------|
+| `ConnectionProvider resolve(String tenantId)` | `org.hibernate.engine.jdbc.connections.spi.ConnectionProvider` for the tenant |
+
+- Connection providers you create are not known to Quarkus integrations, so health checks and other extensions do not see them. Configure those integrations by hand.
+- Use this only when tenant JDBC details are not fixed at build time. See [patterns.md](./patterns.md) for the database multitenancy setup that uses configured datasources.
+
+## Interceptor
+
 ```java
-@ApplicationScoped
-@PersistenceUnitExtension
-class DynamicTenantConnections implements TenantConnectionResolver {
+import io.quarkus.hibernate.orm.PersistenceUnitExtension;
+import jakarta.enterprise.context.Dependent;
+import java.io.Serializable;
+import org.hibernate.Interceptor;
+import org.hibernate.type.Type;
+import org.jboss.logging.Logger;
+
+@PersistenceUnitExtension("users")
+@Dependent
+public class AccountAudit implements Interceptor, Serializable {
+    private static final Logger LOG = Logger.getLogger(AccountAudit.class);
+
     @Override
-    public ConnectionProvider resolve(String tenantId) {
-        return createProviderFor(tenantId);
+    public boolean onPersist(Object entity, Object id, Object[] state, String[] propertyNames, Type[] types) {
+        LOG.infof("inserting %s", entity.getClass().getSimpleName());
+        return false;
     }
 }
 ```
 
-Use this when tenant JDBC details are not fixed at build time.
+- Override only the `Interceptor` callbacks you need. All methods have defaults.
+- Interceptors are application-scoped by default, so one instance serves all entity managers. Keep them thread-safe.
+- `@Dependent` creates one instance per entity manager, for example when each transaction needs its own fields. Quarkus does not destroy the instance when the entity manager closes. If the class has a `@PreDestroy` method, or injects an `Instance` or a `@Dependent` bean with a `@PreDestroy` method, all instances even stay in memory until shutdown.
 
-## Interceptor and statement inspector
+## Statement inspector
 
 ```java
-@PersistenceUnitExtension
-class AuditInterceptor implements Interceptor, Serializable {
-}
+import io.quarkus.hibernate.orm.PersistenceUnitExtension;
+import jakarta.enterprise.context.ApplicationScoped;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
 
-@PersistenceUnitExtension
-class SqlTagInspector implements StatementInspector {
+@PersistenceUnitExtension("users")
+@ApplicationScoped
+public class UsersSqlTag implements StatementInspector {
     @Override
     public String inspect(String sql) {
         return sql + " /* users */";
@@ -117,38 +194,24 @@ class SqlTagInspector implements StatementInspector {
 }
 ```
 
-`@ApplicationScoped` interceptors must be thread-safe. Use `@Dependent` only when you need one instance per entity manager.
+- The returned string is the SQL Hibernate executes. To see it in the log, turn on SQL logging for the same unit: `quarkus.hibernate-orm."users".log.sql=true`.
+- Use an interceptor when you need entity lifecycle hooks.
 
 ## Functions, types, and format mappers
 
-```java
-@ApplicationScoped
-@PersistenceUnitExtension
-class CustomFunctions implements FunctionContributor {
-    @Override
-    public void contributeFunctions(FunctionContributions fc) {
-    }
-}
+| Bean type | Qualifiers | Method to implement |
+|-----------|------------|---------------------|
+| `FunctionContributor` | `@PersistenceUnitExtension` | `void contributeFunctions(FunctionContributions)` |
+| `TypeContributor` | `@PersistenceUnitExtension` | `void contribute(TypeContributions, ServiceRegistry)` |
+| `FormatMapper` | `@PersistenceUnitExtension` plus `@JsonFormat` or `@XmlFormat` | `fromString(...)` and `toString(...)` |
 
-@ApplicationScoped
-@PersistenceUnitExtension
-class CustomTypes implements TypeContributor {
-    @Override
-    public void contribute(TypeContributions tc, ServiceRegistry sr) {
-    }
-}
-
-@JsonFormat
-@PersistenceUnitExtension
-class CustomJsonMapper implements FormatMapper {
-}
-```
-
-For XML use `@XmlFormat`. Each persistence unit can have at most one JSON mapper and one XML mapper.
+- Use `io.quarkus.hibernate.orm.JsonFormat` or `io.quarkus.hibernate.orm.XmlFormat`, not the Jackson annotation with the same name.
+- A unit can have at most one JSON mapper and one XML mapper. Two mappers of the same kind raise an exception.
+- Without a custom mapper, Quarkus uses the global Jackson `ObjectMapper` when Jackson is present, otherwise JSON-B.
 
 ## `persistence.xml` and XML mappings
 
-Use `META-INF/persistence.xml` mainly for migration:
+Use `META-INF/persistence.xml` mainly for migrating existing code:
 
 ```xml
 <persistence-unit name="default">
@@ -156,58 +219,75 @@ Use `META-INF/persistence.xml` mainly for migration:
 </persistence-unit>
 ```
 
-Or register mappings in Quarkus config:
+- Units in `persistence.xml` always use the default datasource.
+- Quarkus does not set the dialect for `persistence.xml` units. Set `hibernate.dialect` yourself.
+- Do not mix it with `quarkus.hibernate-orm.*` properties. A build-time property stops the build, and runtime properties are ignored with only an INFO message.
+- Register mapping files in Quarkus config with `quarkus.hibernate-orm.mapping-files` (see [configuration.md](./configuration.md)).
+- `META-INF/orm.xml` is included automatically when it exists.
 
-```properties
-quarkus.hibernate-orm.mapping-files=META-INF/orm.xml,META-INF/legacy/user.hbm.xml
-```
-
-`META-INF/orm.xml` is auto-included unless disabled with `no-file`.
-
-## Cache entry points
+## Second-level cache
 
 ```java
+import jakarta.persistence.Cacheable;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.Id;
+import jakarta.persistence.OneToMany;
+import java.util.List;
+import org.hibernate.annotations.Cache;
+import org.hibernate.annotations.CacheConcurrencyStrategy;
+
 @Entity
 @Cacheable
-class Country {
+public class Country {
+    @Id @GeneratedValue Long id;
+
     @OneToMany
-    @org.hibernate.annotations.Cache(usage = CacheConcurrencyStrategy.READ_ONLY)
+    @Cache(usage = CacheConcurrencyStrategy.READ_ONLY)
     List<City> cities;
 }
 ```
 
-```java
-query.setHint("org.hibernate.cacheable", Boolean.TRUE);
-```
-
-Use `@Cacheable` for entities and query hints for query cache.
+- `@Cacheable` caches the entity's own fields. Collections and relations to other entities are not cached unless they carry `@org.hibernate.annotations.Cache`.
+- Each unit has its own cache. Inject the cache of a named unit with `@PersistenceUnit("users") jakarta.persistence.Cache`.
+- Cache a query by setting `query.setHint("org.hibernate.cacheable", Boolean.TRUE);`, or on a `@NamedQuery` with `hints = @QueryHint(name = "org.hibernate.cacheable", value = "true")`.
 
 ## Static metamodel and Jakarta Data
 
-Both require the `org.hibernate.orm:hibernate-processor` annotation processor.
+The static metamodel (`Entity_` classes) and Jakarta Data repositories need the `io.quarkus:quarkus-data-processor` annotation processor; for the build setup, see [../quarkus-data/api.md](../quarkus-data/api.md#dependencies). Jakarta Data also needs its API:
 
-```java
-var cb = session.getCriteriaBuilder();
-var q = cb.createQuery(MyEntity.class);
-var root = q.from(MyEntity.class);
-q.where(cb.equal(root.get(MyEntity_.name), name));
+```xml
+<dependency>
+    <groupId>jakarta.data</groupId>
+    <artifactId>jakarta.data-api</artifactId>
+</dependency>
 ```
 
+A repository is a CDI bean. For a unit other than the default one, set `dataStore`:
+
 ```java
+import java.util.List;
+
+import jakarta.data.repository.CrudRepository;
+import jakarta.data.repository.Query;
+import jakarta.data.repository.Repository;
+
 @Repository(dataStore = "users")
-interface UserRepository extends CrudRepository<User, Long> {
+public interface AccountRepository extends CrudRepository<Account, Long> {
+
+    @Query("where email like :pattern")
+    List<Account> search(String pattern);
 }
 ```
 
-Use `dataStore` for non-default persistence units.
+## Envers and Spatial
 
-## Envers, Spatial, and metrics
-
-- Add `io.quarkus:quarkus-hibernate-envers` for auditing.
-- Add `org.hibernate.orm:hibernate-spatial` for spatial support.
-- Enable `quarkus.hibernate-orm.metrics.enabled=true` with a metrics extension for ORM metrics.
+- Envers: add `io.quarkus:quarkus-hibernate-envers`. It has no extra configuration properties.
+- Spatial: add `org.hibernate.orm:hibernate-spatial`. Quarkus manages the version.
 
 ## See Also
 
-- [../data-orm/README.md](../data-orm/README.md) - Base ORM lifecycle rules
-- [../dependency-injection/README.md](../dependency-injection/README.md) - CDI lookup and qualifier patterns
+- [../data-orm/README.md](../data-orm/README.md) - Everyday entity mapping and transactions
+- [../data-datasources/README.md](../data-datasources/README.md) - Datasource setup that persistence units bind to
+- [../quarkus-data/README.md](../quarkus-data/README.md) - Static metamodel and Jakarta Data repositories
+- [../dependency-injection/README.md](../dependency-injection/README.md) - CDI qualifiers, producers, and dynamic lookup
