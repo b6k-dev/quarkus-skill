@@ -21,11 +21,7 @@ java -jar target/quarkus-app/quarkus-run.jar
 java -jar build/quarkus-app/quarkus-run.jar
 ```
 
-Why this pattern:
-
-- `fast-jar` is the default.
-- It keeps dependencies separate and matches Quarkus' modern runner layout.
-- It is the safest default for container layering and ordinary JVM operations.
+Ship the whole `quarkus-app/` directory, not only `quarkus-run.jar`.
 
 ## Pattern: Single-file handoff with `uber-jar`
 
@@ -38,19 +34,20 @@ Example:
 
 ```bash
 ./mvnw package -Dquarkus.package.jar.type=uber-jar
-java -jar target/app-runner.jar
+java -jar target/<artifactId>-<version>-runner.jar
 ```
+
+For `com.example:orders:1.0.0` the file is `target/orders-1.0.0-runner.jar`.
 
 ```bash
 ./gradlew build -Dquarkus.package.jar.type=uber-jar
-java -jar build/libs/app-runner.jar
 ```
 
 Tradeoff:
 
 - Distribution is simpler.
 - Dependency layering and file-level separation are gone.
-- Resource/signature conflicts are more likely to matter.
+- Resource/signature conflicts are more likely to matter. See [configuration.md](./configuration.md) for exclusions.
 
 ## Pattern: Ship one mutable build for environment-specific build-time choices
 
@@ -70,7 +67,7 @@ quarkus.config.build-time-mismatch-at-runtime=fail
 java -jar -Dquarkus.launch.rebuild=true -Dquarkus.datasource.db-kind=mysql target/quarkus-app/quarkus-run.jar
 ```
 
-Use this for cases like switching database kind or enabling build-time extensions that were already present during the original build.
+The rebuild step exits without starting the app. Start the app again without the flag. Re-augmentation uses only extensions present at packaging time (see [gotchas.md](./gotchas.md)). Keep secrets out of the build-time config.
 
 ## Pattern: Prepare a mutable jar for remote dev
 
@@ -82,7 +79,8 @@ Example:
 
 ```properties
 quarkus.package.jar.type=mutable-jar
-quarkus.live-reload.password=changeit
+# Read at build time. Use a long random value.
+quarkus.live-reload.password=${LIVE_RELOAD_PASSWORD}
 ```
 
 Remote process:
@@ -131,8 +129,6 @@ quarkus.package.jar.filter-optional-dependencies=true
 quarkus.package.jar.included-optional-dependencies=org.postgresql:postgresql::jar
 ```
 
-This keeps environment-specific builds smaller and avoids shipping unused optional jars.
-
 ## Pattern: Keep container entrypoints aligned with jar type
 
 When to use:
@@ -145,11 +141,84 @@ Example:
 quarkus.jib.jvm-entrypoint=java,-jar,quarkus-run.jar
 ```
 
-Use this only when the packaged layout is actually `fast-jar` or `mutable-jar` and the working directory matches that expectation.
+Use this only when the packaged layout is `fast-jar`, `mutable-jar`, or `aot-jar` and the working directory matches. Jib uses `/home/jboss` as the working directory by default (see [../packaging-containers/README.md](../packaging-containers/README.md)). With `uber-jar`, point the entrypoint at the runner jar instead.
 
-If you later switch to `uber-jar`, revisit the entrypoint instead of assuming the same file layout still exists.
+## Pattern: Cold-start JVM service with an AOT cache
+
+When to use:
+
+- Startup time matters on the JVM, and native executables are not an option (debuggers, JFR, and JMX must keep working).
+- Build and runtime use the same JDK.
+- The project compiles for Java 25 or newer, and the pipeline runs integration tests in `verify`.
+
+Example:
+
+```bash
+./mvnw verify -Dquarkus.package.jar.aot.enabled=true -DskipITs=false
+cd target/quarkus-app
+java -XX:AOTCache=app.aot -jar quarkus-run.jar
+```
+
+The integration tests train the cache, so make them represent the production workload. Other Java targets, and pipelines without integration tests, need a different file and flag. The table in [api.md](./api.md#aot-cache) lists each combination.
+
+## Pattern: Shrink dependency JARs with tree-shaking
+
+When to use:
+
+- Image or artifact size matters and the application uses a small part of its dependencies.
+- The team accepts an experimental feature and runs integration tests against the result.
+
+Example:
+
+```properties
+quarkus.package.jar.tree-shake.mode=classes
+quarkus.package.jar.tree-shake.excluded-artifacts=org.bouncycastle:bcprov-jdk18on
+```
+
+If the service fails with `ClassNotFoundException` or `NoClassDefFoundError`, set `mode=none` to confirm the cause (see [gotchas.md](./gotchas.md)).
+
+## Pattern: Ship a self-contained runtime with jlink
+
+When to use:
+
+- You want a JDK footprint smaller than the full JDK without going native.
+- You control the target OS and architecture and build the image for each one.
+- JDK 25+ is available in the pipeline, and experimental status is acceptable.
+- The application has no HTTP extension, for example a command-mode tool. Images of web applications fail at startup, see [gotchas.md](./gotchas.md#jlink-pitfalls).
+
+Example:
+
+```bash
+./mvnw quarkus:add-extension -Dextensions='quarkus-jlink'
+./mvnw package
+./target/jlink-output/image/bin/my-app
+```
+
+The image contains its own `java` launcher, so the target machine needs no JDK. The build still produces the JAR in `target/` too. Start the image once in the pipeline before you ship it.
+
+## Pattern: Publish an SBOM with the distribution
+
+When to use:
+
+- A vulnerability scanner or compliance process needs the exact runtime components of the build output.
+
+Example:
+
+```xml
+<dependency>
+    <groupId>io.quarkus</groupId>
+    <artifactId>quarkus-cyclonedx</artifactId>
+</dependency>
+```
+
+```properties
+quarkus.cyclonedx.runtime-only=true
+```
+
+`runtime-only` leaves out build-time dependencies. For a mutable jar, the deployment JARs in `lib/deployment/` are left out too.
 
 ## See Also
 
 - [./configuration.md](./configuration.md) - Properties that implement these workflows
 - [./gotchas.md](./gotchas.md) - Typical ways these patterns break in practice
+- [../packaging-containers/README.md](../packaging-containers/README.md) - Image layout and working directory of each image builder

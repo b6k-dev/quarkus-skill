@@ -19,8 +19,10 @@ What are you actually trying to produce or debug?
 │   └── native-image
 ├── A JVM artifact shape to ship or run
 │   └── packaging-jars
-└── A container image to build, tag, push, or tune
-    └── packaging-containers
+├── A container image to build, tag, push, or tune
+│   └── packaging-containers
+└── A Kubernetes or OpenShift manifest or deployment
+    └── kubernetes
 ```
 
 ## In This Reference
@@ -33,4 +35,5 @@ What are you actually trying to produce or debug?
 - [../native-image/README.md](../native-image/README.md) - Native executable builds, diagnostics, and testing
 - [../packaging-jars/README.md](../packaging-jars/README.md) - JVM JAR package shapes and re-augmentation
 - [../packaging-containers/README.md](../packaging-containers/README.md) - Container image packaging and builder selection
+- [../kubernetes/README.md](../kubernetes/README.md) - Manifests, OpenShift resources, and deployment of the built image
 - [../tooling/README.md](../tooling/README.md) - CLI, Maven, and Gradle workflows

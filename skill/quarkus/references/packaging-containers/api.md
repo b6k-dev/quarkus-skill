@@ -35,10 +35,10 @@ Quarkus performs container packaging when image build or push is enabled.
 quarkus.container-image.build=true
 ```
 
-Compact command equivalents:
+The same for one build:
 
 ```bash
-quarkus build
+quarkus image build
 ./mvnw package -Dquarkus.container-image.build=true
 ./gradlew build -Dquarkus.container-image.build=true
 ```
@@ -71,21 +71,13 @@ quarkus.container-image.image=ghcr.io/acme-platform/orders-service:1.2.3
 
 `quarkus.container-image.image` overrides the decomposed properties.
 
-## Select a builder explicitly
-
-```properties
-quarkus.container-image.builder=jib
-```
-
-Useful when multiple container-image extensions exist in the project.
-
 ## Quarkus CLI image commands
 
 ```bash
 quarkus image build
 quarkus image build jib
 quarkus image build docker
-quarkus image build buildpack --builder-image paketocommunity/builder-ubi-base:latest
+quarkus image build buildpack --builder-image <your builder image>
 quarkus image push --registry=ghcr.io --registry-username=<user> --registry-password-stdin
 ```
 
@@ -100,8 +92,6 @@ quarkus.container-image.builder=jib
 quarkus.jib.base-jvm-image=<supported-jvm-runtime-image>
 quarkus.jib.base-native-image=<supported-native-runtime-image>
 ```
-
-Choose base images that match your Java level, Quarkus version, and runtime requirements.
 
 Jib copies extra files from:
 
@@ -118,26 +108,21 @@ src/main/docker/Dockerfile.jvm
 src/main/docker/Dockerfile.native
 ```
 
-Typical selection:
+Project generation creates these files. The image build does not: a missing Dockerfile fails the build. A `legacy-jar` build reads `src/main/docker/Dockerfile.legacy-jar` when `quarkus.docker.dockerfile-jvm-path` is unset.
+
+Use another file:
 
 ```properties
 quarkus.container-image.builder=docker
-quarkus.docker.dockerfile-jvm-path=src/main/docker/Dockerfile.jvm
-quarkus.docker.dockerfile-native-path=src/main/docker/Dockerfile.native
+quarkus.docker.dockerfile-jvm-path=src/main/docker/Dockerfile.hardened
 ```
 
-Podman variant:
-
-```properties
-quarkus.container-image.builder=podman
-quarkus.podman.dockerfile-native-path=src/main/docker/Dockerfile.native
-```
+Podman uses the same keys with the `quarkus.podman.` prefix.
 
 ## OpenShift example
 
 ```properties
 quarkus.container-image.builder=openshift
-quarkus.openshift.build-strategy=binary
 ```
 
 Use this when the cluster should perform the image build.
@@ -149,21 +134,23 @@ quarkus.container-image.builder=buildpack
 quarkus.buildpack.jvm-builder-image=<builder-image-supported-in-your-environment>
 ```
 
-For native builds, set a native-capable builder image explicitly.
+The JVM builder defaults to `docker.io/paketobuildpacks/ubi-9-builder`. For native builds, set a native-capable builder image explicitly.
 
 ## Native runtime image example
 
-Minimal native Dockerfile pattern:
+Minimal native Dockerfile that runs as a non-root user:
 
 ```dockerfile
-FROM <supported-quarkus-native-runtime-image>
+FROM quay.io/quarkus/ubi9-quarkus-micro-image:2.0
 WORKDIR /work/
-COPY --chmod=0755 target/*-runner /work/application
+RUN chown 1001:root /work && chmod g+rwX /work
+COPY --chown=1001:root --chmod=0755 target/*-runner /work/application
 EXPOSE 8080
-CMD ["./application", "-Dquarkus.http.host=0.0.0.0"]
+USER 1001
+ENTRYPOINT ["./application", "-Dquarkus.http.host=0.0.0.0"]
 ```
 
-Use `ubi9-minimal` instead when you need package-manager access or extra runtime utilities.
+Use `registry.access.redhat.com/ubi9/ubi-minimal` instead when you need package-manager access or extra runtime utilities.
 
 ## See Also
 

@@ -8,15 +8,7 @@ When to use:
 
 - You are starting container packaging for a service and need a default.
 
-Chooser:
-
-1. Use `jib` when you want registry-oriented image builds without maintaining Dockerfiles.
-2. Use `docker` when the image build should be Dockerfile-first or rely on buildx.
-3. Use `podman` when Podman is the standard runtime and you need Podman-specific platform behavior.
-4. Use `openshift` when the cluster must own the image build process.
-5. Use `buildpack` when buildpack detection and curated run images matter more than Dockerfile control.
-
-Default recommendation:
+Use the builder chooser in [README.md](./README.md#builder-chooser).
 
 - JVM service in normal CI: start with `jib`.
 - Custom OS package or filesystem setup required: switch to `docker` or `podman`.
@@ -37,10 +29,7 @@ quarkus.container-image.name=orders-service
 quarkus.container-image.tag=${quarkus.application.version}
 ```
 
-Why this works well:
-
-- Jib separates dependencies from application content, so small code changes usually push fewer bytes.
-- No Docker daemon is required when pushing directly to a registry.
+Jib puts dependencies in their own layers, so small code changes push fewer bytes. With `quarkus.container-image.push=true`, Jib pushes without a Docker daemon. Without it, Jib registers the image with the local Docker daemon.
 
 Use a Dockerfile-based builder instead when startup scripts, package installation, or OS-level customization belong in the image definition.
 
@@ -52,14 +41,10 @@ When to use:
 
 Workflow:
 
-1. Keep Quarkus-generated `src/main/docker/Dockerfile.jvm` and `src/main/docker/Dockerfile.native` as the starting point.
+1. Keep the Dockerfiles that project generation created: `src/main/docker/Dockerfile.jvm` and `src/main/docker/Dockerfile.native`. The build does not create them.
 2. Choose `docker` or `podman` as the builder.
 3. Evolve the Dockerfile for base image, package installation, copied files, and entrypoint behavior.
 4. Build through Quarkus so image naming and tag properties stay centralized.
-
-Reasoning:
-
-- Dockerfile builders are the better fit when image construction itself is a first-class artifact.
 
 ## Pattern: Package native apps with an explicit runtime-base decision
 
@@ -69,20 +54,27 @@ When to use:
 
 Recommended decision:
 
-1. Start with the current supported Quarkus micro runtime image for a small, purpose-built runtime base.
+1. Start with the current supported Quarkus micro runtime image for a small, purpose-built runtime base. The Dockerfile is in [api.md](./api.md#native-runtime-image-example).
 2. Move to a minimal-but-less-restricted base image if you need extra tools, package installation, or easier runtime library management.
 3. If the native binary depends on additional shared objects, use a multi-stage Dockerfile or a less minimal base image.
 
-Example native Dockerfile direction:
+## Pattern: Build a native executable straight into a container image
 
-```dockerfile
-FROM <supported-minimal-runtime-base-image>
-WORKDIR /work/
-RUN chown 1001 /work && chmod g+rwX /work && chown 1001:root /work
-COPY --chown=1001:root --chmod=0755 target/*-runner /work/application
-USER 1001
-ENTRYPOINT ["./application", "-Dquarkus.http.host=0.0.0.0"]
+When to use:
+
+- You want the native executable built in a Linux container, without GraalVM installed locally, and packaged in the same command.
+
+Command:
+
+```bash
+./mvnw package -Dnative -Dquarkus.native.container-build=true -Dquarkus.container-image.build=true
 ```
+
+Notes:
+
+- `quarkus.native.container-build=true` builds a Linux executable in the builder image. Add it only when GraalVM is missing locally or the local OS is not Linux.
+- Use `quarkus.native.remote-container-build=true` instead when the Docker daemon is remote.
+- Builder image choice and native flags belong to [../native-image/README.md](../native-image/README.md).
 
 ## Pattern: Treat multi-platform builds as publish-time builds
 
@@ -97,7 +89,7 @@ Workflow:
 3. Build and push in the same pipeline step.
 4. Verify the resulting manifest in the registry, not just local image listings.
 
-Reasoning:
+Notes:
 
 - Docker buildx cannot load a multi-platform result into the local daemon the same way it can for a single-platform build.
 - Jib multi-platform support is for JVM images only.
@@ -114,13 +106,12 @@ Setup:
 ```properties
 quarkus.container-image.builder=openshift
 quarkus.container-image.build=true
-quarkus.openshift.build-strategy=binary
 ```
 
 Notes:
 
 - The Quarkus Kubernetes/OpenShift integration creates the needed `BuildConfig` and `ImageStream` resources.
-- This is a deployment-platform pattern, not just a local packaging choice.
+- This is a deployment-platform pattern, not just a local packaging choice. Manifests and deployment are covered in [../kubernetes/README.md](../kubernetes/README.md).
 
 ## Pattern: Use Buildpacks for standardized platform-curated images
 
@@ -162,18 +153,66 @@ When to use:
 Example:
 
 ```properties
-quarkus.container-image.image=${CI_REGISTRY_IMAGE}
-quarkus.container-image.additional-tags=${CI_COMMIT_REF_SLUG},latest
+quarkus.container-image.image=${CI_REGISTRY_IMAGE}:${CI_COMMIT_REF_SLUG}
+quarkus.container-image.additional-tags=latest
 ```
 
-Benefits:
+Without a tag in `image`, the main tag is `latest`. `image` overrides `tag`, so put the tag in `image`. CI sets the repository path and the project hardcodes no registry path.
 
-- CI decides the final repository path.
-- Quarkus stays responsible for build orchestration.
-- The project avoids hardcoding environment-specific registry paths.
+## Pattern: Build an AOT-enhanced image
+
+When to use:
+
+- A JVM service needs faster startup in the container. The AOT cache needs a build with JDK 25 or newer, and the exact same JDK version at runtime.
+
+Command (Maven, with the Jib, Docker, or Podman extension):
+
+```bash
+./mvnw verify -Dquarkus.package.jar.aot.enabled=true -Dquarkus.container-image.build=true -DskipITs=false
+```
+
+Steps:
+
+1. `aot.enabled` selects the `aot-jar` layout. Training happens in the integration tests, so keep `-DskipITs=false` (projects generated by the tooling skip them by default). `package` alone writes no `app.aot`.
+2. The integration tests train the AOT cache.
+3. The Quarkus Maven plugin goal `quarkus:build-enhanced-artifact` runs in the `post-integration-test` phase and builds the enhanced image.
+4. The result is the base image with a `-aot` suffix, for example `acme/orders-service:1.2.3-aot`. The base image is kept.
+
+What the enhanced image contains:
+
+- `app.aot` in the container working directory.
+- `JAVA_TOOL_OPTIONS=-XX:AOTCache=app.aot`. Jib sets it as an environment variable. Docker and Podman write it into a generated `Dockerfile.aot`.
+
+Gradle equivalent:
+
+```bash
+./gradlew build quarkusIntTest buildAotEnhancedImage -Dquarkus.package.jar.aot.enabled=true -Dquarkus.container-image.build=true
+```
+
+Training settings (phase, extra recording args, type) belong to [../packaging-jars/README.md](../packaging-jars/README.md).
+
+## Pattern: Keep dependencies in their own Jib layer in multi-module builds
+
+When to use:
+
+- A Quarkus application is one module of a multi-module build, and the other modules change more often than third-party dependencies.
+
+Command:
+
+```bash
+./mvnw package -Dquarkus.container-image.build=true -Dquarkus.bootstrap.workspace-discovery=true
+```
+
+Notes:
+
+- Pass `quarkus.bootstrap.workspace-discovery` as a system property or build tool property. It is read too early for `application.properties`.
+- This layering applies to the Jib builder only.
 
 ## See Also
 
 - [./configuration.md](./configuration.md) - Property keys used by these workflows
 - [./gotchas.md](./gotchas.md) - Failure modes to check before adopting a pattern
 - [../tooling/patterns.md](../tooling/patterns.md) - CLI-oriented build and push workflows
+- [../packaging-jars/README.md](../packaging-jars/README.md) - Artifact shapes and AOT cache training
+- [../native-image/README.md](../native-image/README.md) - Native builds and builder images
+- [../kubernetes/README.md](../kubernetes/README.md) - Manifests and deployment

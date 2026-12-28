@@ -32,67 +32,40 @@ quarkus.native.builder-image=mandrel
 ```
 
 This produces a Linux executable that may not run on the host machine, which is expected.
+To build with GraalVM CE instead of Mandrel, add `-Dquarkus.native.builder-image=graalvm`.
 
-## Pattern: Switch to remote container build only for remote daemons
+## Pattern: Split Java compilation from native-image in CI
 
 When to use:
 
-- Native container build fails with missing `/project/...-runner.jar` paths.
-- Docker or Podman is talking to a remote daemon where bind mounts do not work.
+- One CI stage has Java and Maven only, and a later stage has GraalVM or Mandrel.
+
+Steps:
+
+```bash
+./mvnw clean package -Dnative -Dquarkus.native.sources-only=true
+cd target/native-sources
+native-image $(cat native-image.args)
+```
+
+- The first command stops before `native-image` runs and writes `native-image.args` and `graalvm.version` to `target/native-sources`. `sources-only` has no effect without `-Dnative`.
+- Add `-Dquarkus.native.container-build=true` to the first command to also get `native-builder.image`, the builder image name for the second step.
+- Run the second step with the GraalVM version listed in `graalvm.version`.
+
+## Pattern: Compress the executable with UPX
+
+When to use:
+
+- The binary is a CLI tool or a small container image, and disk size matters more than build time and memory use.
 
 Configuration:
 
 ```properties
-quarkus.native.remote-container-build=true
+quarkus.native.compression.level=5
 ```
 
-Prefer plain `container-build` for local daemons because mounting is usually faster than copying.
-
-## Pattern: Fix native resource issues with Quarkus-first metadata
-
-When to use:
-
-- Files load correctly in JVM mode but disappear in the native binary.
-
-Configuration:
-
-```properties
-quarkus.native.resources.includes=templates/**,certs/*.pem,version.txt
-```
-
-Start with `quarkus.native.resources.includes`. Use manual `resource-config.json` only when globs are not precise enough.
-
-## Pattern: Register reflection for JSON or object-mapping types
-
-When to use:
-
-- Serialization works in JVM mode but native returns empty JSON, constructor errors, or reflective lookup failures.
-
-Example:
-
-```java
-@RegisterForReflection(targets = { User.class, UserImpl.class })
-public class NativeReflectionConfig {
-}
-```
-
-Prefer annotation-based registration for application-owned classes. Keep the target list narrow to limit image growth.
-
-## Pattern: Delay runtime-sensitive class initialization
-
-When to use:
-
-- Native build fails with `Random/SplittableRandom` image-heap errors.
-- Static initialization captures values that should change at runtime.
-- Security or crypto code initializes too early.
-
-Configuration:
-
-```properties
-quarkus.native.additional-build-args=--initialize-at-run-time=com.example.CryptoHolder
-```
-
-Move the problematic work into runtime code first if possible. Use runtime initialization as the targeted fallback, not the first instinct for whole packages.
+- Compression runs after the native build and replaces the executable.
+- Full setup, requirements, and the container path are in [configuration.md](./configuration.md#compression-with-upx).
 
 ## Pattern: Keep mutable singleton state out of static initialization
 
@@ -103,43 +76,38 @@ When to use:
 Example:
 
 ```java
+import jakarta.inject.Singleton;
+
 @Singleton
 class StartupClock {
     final long startedAt = System.currentTimeMillis();
 }
 ```
 
-CDI singletons are usually safer than static fields for values that should be determined per process start.
+Static fields and enums run at image build time unless their class is delayed. A `static final long` assigned from `System.currentTimeMillis()` returns the build-time value after every restart. CDI singletons create the value at runtime.
 
-## Pattern: Enable native SSL only when the app really needs it
-
-When to use:
-
-- The application makes HTTPS calls or uses extensions that require native SSL.
-- You are consciously trading binary size for network capabilities.
-
-Configuration:
-
-```properties
-quarkus.ssl.native=true
-```
-
-If HTTPS is not needed, keeping SSL disabled can reduce the native binary size substantially.
-
-## Pattern: Bake trust material only for immutable environments
+## Pattern: Delay runtime-sensitive class initialization
 
 When to use:
 
-- You intentionally want the binary to carry its own trust store.
-- Runtime certificate rotation is not required.
+- Native build fails with `Random/SplittableRandom` image-heap errors.
+- Static initialization captures values that should change at runtime.
+- Security or crypto code initializes too early.
 
-Configuration:
+Steps:
 
-```properties
-quarkus.native.additional-build-args=-J-Djavax.net.ssl.trustStore=/tmp/mycerts,-J-Djavax.net.ssl.trustStorePassword=changeit
-```
+1. Find the class that creates the object. The first build error names the object and its field. Add the tracing flag for that type:
 
-This is strong for tightly controlled deployments but awkward when certificates differ by environment or rotate often.
+   ```bash
+   ./mvnw package -DskipTests -Dnative \
+       -Dquarkus.native.additional-build-args=--trace-object-instantiation=java.security.SecureRandom
+   ```
+
+   The trace can point to a library class that is not the real cause. Use it as a guide and read the source.
+
+2. Prefer moving the work into the method that serves the request, so it runs at runtime. A `static` block that calls `KeyPairGenerator.initialize(...)` is a common case.
+3. If the code cannot change, delay the class with `--initialize-at-run-time` (see [configuration.md](./configuration.md#additional-native-image-arguments) for escaping).
+4. Add `-H:+PrintClassInitialization` to see which classes are initialized at build time.
 
 ## Pattern: Turn on reports before deep native debugging
 
@@ -147,13 +115,14 @@ When to use:
 
 - You need to explain why code is reachable, why the image grew, or why analysis fails.
 
-Configuration:
-
-```properties
-quarkus.native.enable-reports=true
+```bash
+./mvnw package -DskipTests -Dnative -Dquarkus.native.enable-reports=true
 ```
 
-Call-tree and used-class reports are often the fastest way to turn a vague native failure into something explainable.
+- Reports are written to `target/<app>-<version>-native-image-source-jar/reports/`.
+- `used_packages`, `used_classes`, and `used_methods` are text files that help compare two builds.
+- `call_tree` CSV files can be imported into a graph database to query why a method is included.
+- For a quick check without reports, add `--native-image-info` to `quarkus.native.additional-build-args`. It prints the target platform, toolchain, and C library.
 
 ## Pattern: Build a debug-friendly binary on purpose
 
@@ -161,40 +130,78 @@ When to use:
 
 - You need `gdb`, `perf`, or source-aware backtraces.
 
-Configuration:
-
-```properties
-quarkus.native.debug.enabled=true
-quarkus.native.additional-build-args=-H:-OmitInlinedMethodDebugLineInfo
+```bash
+./mvnw package -DskipTests -Dnative \
+    -Dquarkus.native.debug.enabled=true \
+    -Dquarkus.native.additional-build-args=-H:-OmitInlinedMethodDebugLineInfo
 ```
 
-Keep this for diagnosis builds rather than every production artifact.
+Then debug with:
 
-## Pattern: Add only the runtime monitoring features you plan to use
+```bash
+gdb -ex 'directory ./target/<app>-<version>-native-image-source-jar/sources' ./target/<app>-<version>-runner
+```
+
+- The build needs more memory than a normal one. If it stops with `OutOfMemoryError: Java heap space`, raise `quarkus.native.native-image-xmx`.
+- Debug symbols need `objcopy` for the separate `.debug` file. Install `binutils` if it is missing.
+- `-H:-OmitInlinedMethodDebugLineInfo` keeps inlined methods in the backtrace.
+- Run `mvn dependency:sources` first if you want library sources in the debugger's source cache.
+- Keep this for diagnosis builds rather than every production artifact.
+
+## Pattern: Collect JFR and dumps from a native executable
 
 When to use:
 
 - Production or staging needs deeper diagnostics without switching back to JVM mode.
 
-Configuration:
+Build with the monitoring features you plan to use:
 
-```properties
-quarkus.native.monitoring=jfr,heapdump,threaddump
+```bash
+./mvnw package -DskipTests -Dnative -Dquarkus.native.monitoring=jfr,heapdump,threaddump
 ```
 
-Then run with runtime flags such as `-XX:+FlightRecorder` only when collecting data.
+Run with the JFR flags when you want a recording:
 
-## Pattern: Target older CPUs explicitly for broader deployment compatibility
+```bash
+./target/<app>-<version>-runner -XX:+FlightRecorder -XX:StartFlightRecording="filename=recording.jfr"
+```
+
+- `kill -SIGQUIT <pid>` prints a thread dump when `threaddump` monitoring is enabled. Quarkus installs no signal handler of its own on GraalVM or Mandrel 25.
+- `kill -SIGUSR1 <pid>` writes a heap dump when `heapdump` monitoring is enabled.
+
+## Pattern: Tune build and runtime memory
 
 When to use:
 
-- Builds happen on newer hardware than production.
-- Startup fails with unsupported CPU feature messages.
+- The native build is killed or runs out of memory on the CI host.
+- The running executable uses more memory than expected.
 
-Configuration:
+Build side:
 
 ```properties
-quarkus.native.march=compatibility
+quarkus.native.native-image-xmx=5g
 ```
 
-Use a specific `-march` only when you know the deployment fleet precisely and want tighter control.
+Runtime side:
+
+```bash
+./target/<app>-<version>-runner -XX:+PrintGC -XX:+VerboseGC -Xmx256m
+```
+
+- `-XX:+PrintGC` prints one line per GC cycle. `-XX:+VerboseGC` adds heap sizes and timings.
+- Always limit the heap at runtime as well, with `-Xmx` or `-XX:MaximumHeapSizePercent`.
+
+The garbage collector is chosen at build time. The default is Serial GC with the adaptive policy:
+
+```properties
+quarkus.native.additional-build-args=-H:InitialCollectionPolicy=com.oracle.svm.core.genscavenge.CollectionPolicy$BySpaceAndTime
+```
+
+- This example selects the `space/time` policy. On the command line, put the argument in single quotes because of the `$`.
+- For very short-lived jobs such as serverless functions, use `--gc=epsilon` instead. Epsilon never reclaims memory, so the process ends when the heap is full.
+
+## See Also
+
+- [testing.md](./testing.md) - Running native tests and generating configuration with the tracing agent
+- [../packaging-containers/README.md](../packaging-containers/README.md) - Container images built from the native executable
+- [../native-and-packaging/README.md](../native-and-packaging/README.md) - Choosing between JVM, AOT, and native packaging

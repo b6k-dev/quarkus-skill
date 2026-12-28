@@ -12,6 +12,25 @@ quarkus build --native
 
 Use a local build when the target OS matches the machine doing the build and GraalVM or Mandrel is installed.
 
+## Maven native profile
+
+```xml
+<profile>
+    <id>native</id>
+    <activation>
+        <property>
+            <name>native</name>
+        </property>
+    </activation>
+    <properties>
+        <skipITs>false</skipITs>
+        <quarkus.native.enabled>true</quarkus.native.enabled>
+    </properties>
+</profile>
+```
+
+With this profile, `./mvnw verify -Dnative` builds the executable and then runs the integration tests against it.
+
 ## Containerized Linux-native build
 
 ```bash
@@ -65,17 +84,26 @@ Use `@QuarkusIntegrationTest` for tests that must exercise the produced artifact
 
 ```java
 import io.quarkus.test.junit.DisabledOnIntegrationTest;
+import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
 
-class SomeTest {
+@QuarkusTest
+class GreetingResourceTest {
     @Test
     @DisabledOnIntegrationTest
     void onlyRunsInJvmMode() {
     }
+
+    @Test
+    @DisabledOnIntegrationTest(forArtifactTypes = DisabledOnIntegrationTest.ArtifactType.NATIVE_BINARY)
+    void notForNative() {
+    }
 }
 ```
 
-This disables the test in all integration-test artifact modes, not only native.
+- `GreetingResourceTest` runs both methods. Its subclass `GreetingResourceIT` skips the first one for every artifact, and the second one only for the native executable.
+- Artifact types: `ALL` (default), `JAR`, `CONTAINER`, `NATIVE_BINARY`.
+- The annotation counts only when the running test class has `@QuarkusIntegrationTest` or `@QuarkusMainIntegrationTest`.
 
 ## Register classes for reflection
 
@@ -86,6 +114,8 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
 public class NativeReflectionConfig {
 }
 ```
+
+Nested classes are registered too; set `ignoreNested = true` to skip them. `registerFullHierarchy = true` also registers the class hierarchy and dependent types, for example for a REST payload.
 
 Prefer annotations for application-owned types. Reach for JSON only when you need finer control or third-party metadata files.
 
@@ -99,7 +129,7 @@ public class NativeProxyConfig {
 }
 ```
 
-The interface order matters for dynamic proxies.
+This registers one proxy class with exactly these interfaces in this order. A proxy with only one of them, or with another order, needs its own entry. The annotation is repeatable.
 
 ## Register resources and bundles
 
@@ -115,6 +145,22 @@ public class NativeResourcesConfig {
 
 Quarkus already includes `META-INF/resources`; use explicit registration for everything else.
 
+## Register a ServiceLoader provider
+
+A native executable does not find providers from your own `META-INF/services` files. Include the file and register the implementation:
+
+```properties
+quarkus.native.resources.includes=META-INF/services/org.acme.ReportWriter
+```
+
+```java
+import io.quarkus.runtime.annotations.RegisterForReflection;
+
+@RegisterForReflection(targets = PdfReportWriter.class)
+public class NativeServiceConfig {
+}
+```
+
 ## Include resources with configuration
 
 ```properties
@@ -126,8 +172,10 @@ Use this for simple resource inclusion; it is usually easier than authoring `res
 ## Delay class initialization to runtime
 
 ```properties
-quarkus.native.additional-build-args=--initialize-at-run-time=com.example.CryptoHolder\,org.acme.SomeOtherClass
+quarkus.native.additional-build-args=--initialize-at-run-time=com.example.CryptoHolder\\,org.acme.SomeOtherClass
 ```
+
+In `application.properties`, the comma escape is doubled (`\\,`). In `pom.xml`, `\,` is correct.
 
 Use this when static initialization bakes runtime-only state into the image.
 
@@ -137,7 +185,7 @@ Use this when static initialization bakes runtime-only state into the image.
 quarkus.ssl.native=true
 ```
 
-Needed when no Quarkus extension turns it on for you, but the app still needs HTTPS or other native SSL support.
+Needed when no Quarkus extension turns it on for you, but the app still calls `https` URLs through `java.net.URL` or `HttpsURLConnection`. TLS on the HTTP server works without it.
 
 ## Native metadata JSON location
 
@@ -152,5 +200,7 @@ Typical files:
 - `reflect-config.json`
 - `resource-config.json`
 - `proxy-config.json`
+
+Quarkus itself still generates these separate files, also with GraalVM 25. A unified `reachability-metadata.json` belongs in the same directory.
 
 Avoid placing custom files directly under `src/main/resources/META-INF/native-image/`; Quarkus also writes metadata there.

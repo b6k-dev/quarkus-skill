@@ -17,6 +17,7 @@ This module focuses on application-developer concerns around Quarkus native exec
 - Reflection, resources, proxies, resource bundles, and class-init fixes.
 - Native SSL defaults, trust store tradeoffs, and when native SSL must be enabled explicitly.
 - Native reports, debug symbols, JFR, GC logging, heap/thread dumps, and CPU compatibility tuning.
+- UPX compression, CI split of Java compilation and `native-image`, and the tracing agent.
 - Native-focused test patterns with `@QuarkusIntegrationTest`.
 
 ## Quick Routing
@@ -39,3 +40,8 @@ This module focuses on application-developer concerns around Quarkus native exec
 
 - [../tooling/README.md](../tooling/README.md) - CLI, Maven, and Gradle workflows outside native-specific concerns
 - [../configuration/README.md](../configuration/README.md) - Profiles and config layering that affect native builds and native tests
+- [../native-and-packaging/README.md](../native-and-packaging/README.md) - Choosing between JVM, AOT, and native packaging
+- [../packaging-containers/README.md](../packaging-containers/README.md) - Container images built from the native executable
+- [../packaging-jars/README.md](../packaging-jars/README.md) - JVM artifact shapes
+- [../testing/README.md](../testing/README.md) - General `@QuarkusIntegrationTest` use
+- [../web-http/README.md](../web-http/README.md) - TLS registry, the recommended alternative to build-time trust stores
