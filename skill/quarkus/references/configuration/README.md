@@ -21,14 +21,21 @@ Quarkus configuration is powered by SmallRye Config (MicroProfile Config impleme
 
 ## Quick Routing
 
-1. Source precedence, profile order, external locations -> `configuration.md`
-2. Injection APIs (`@ConfigProperty`, `@ConfigMapping`, programmatic access) -> `api.md`
+1. Source precedence, profile order, external locations, YAML, secrets -> `configuration.md`
+2. Injection APIs (`@ConfigProperty`, `@ConfigMapping`, programmatic access), custom sources/interceptors -> `api.md`
 3. Repeatable implementation workflows -> `patterns.md`
 4. Startup failures and confusing overrides -> `gotchas.md`
 
 ## In This Reference
 
-[api.md](./api.md) - Runtime configuration APIs and injection patterns
-[configuration.md](./configuration.md) - High-value config keys, source ordering, and profile behavior
-[patterns.md](./patterns.md) - Repeatable configuration workflows
-[gotchas.md](./gotchas.md) - Common configuration pitfalls and fixes
+- [api.md](./api.md) - Runtime configuration APIs, mappings, custom sources, and interceptors
+- [configuration.md](./configuration.md) - High-value config keys, source ordering, profiles, YAML, and build-time tracking
+- [patterns.md](./patterns.md) - Repeatable configuration workflows
+- [gotchas.md](./gotchas.md) - Common configuration pitfalls and fixes
+
+## See Also
+
+- [../validation/README.md](../validation/README.md) - Bean Validation annotations on `@ConfigMapping` interfaces
+- [../testing/README.md](../testing/README.md) - Test profiles and test configuration overrides
+- [../kubernetes/README.md](../kubernetes/README.md) - ConfigMaps and Secrets as configuration sources
+- [../command-mode/README.md](../command-mode/README.md) - CLI applications, a typical use for `quarkus.config.fixed-at-build-time`
