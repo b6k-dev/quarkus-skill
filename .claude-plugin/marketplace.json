@@ -1,0 +1,24 @@
+{
+  "name": "quarkus-skill",
+  "owner": {
+    "name": "b6k-dev",
+    "url": "https://github.com/b6k-dev"
+  },
+  "metadata": {
+    "description": "Quarkus skill for AI coding assistants"
+  },
+  "plugins": [
+    {
+      "name": "quarkus",
+      "description": "Quarkus reference docs: REST, CDI, Hibernate ORM, Panache, Kafka, OIDC, testing, native image, Kubernetes, and more",
+      "source": "./",
+      "strict": false,
+      "skills": ["./skill/quarkus"],
+      "homepage": "https://github.com/b6k-dev/quarkus-skill",
+      "repository": "https://github.com/b6k-dev/quarkus-skill",
+      "license": "MIT",
+      "category": "development",
+      "keywords": ["quarkus", "java", "hibernate", "panache", "kafka", "oidc", "graalvm", "kubernetes"]
+    }
+  ]
+}
