@@ -6,19 +6,6 @@ Quarkus agent skill for Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, 
 
 Use this repository to get concise, example-first guidance for building and troubleshooting Quarkus applications. The references are verified against Quarkus 3.40 (LTS).
 
-## Why use it
-
-Quarkus renames extensions and properties between versions, and AI assistants often write the names they learned from older code. A removed extension fails the build. A removed property is only ignored with a warning. The skill gives the assistant the current names:
-
-| Older name | Current name |
-|------------|--------------|
-| `quarkus-resteasy-reactive` | `quarkus-rest` |
-| `quarkus-smallrye-reactive-messaging-kafka` | `quarkus-messaging-kafka` |
-| `quarkus.hibernate-orm.database.generation` | `quarkus.hibernate-orm.schema-management.strategy` |
-| `quarkus.http.cors=true` | `quarkus.http.cors.enabled=true` |
-
-Each module has an API reference, configuration, usage patterns, and known pitfalls. The assistant reads only the modules that the task needs.
-
 ## Coverage
 
 | Area | Topics |
