@@ -19,3 +19,4 @@ Some modules may add `testing.md` when the testing workflow is substantial enoug
 - Use `testing.md` for integration-test guidance that would otherwise make `patterns.md` too broad or too long.
 - Avoid hardcoding spec versions in reference prose unless they are intentionally pinned and regularly maintained.
 - Remember to include reference to other existing modules when relevant (do not blindly link, think if there are actual cross cutting concerns between the modules) - put cross-module backlinks in a final `## See Also` section with explicit relative links to the referenced modules.
+- `.claude-plugin/marketplace.json` publishes the skill as a Claude Code plugin; its `skills` path must match the folder of `SKILL.md`.
